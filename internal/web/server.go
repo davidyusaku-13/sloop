@@ -12,24 +12,23 @@ import (
 
 	"github.com/davidyusaku-13/sloop/internal/auth"
 	"github.com/davidyusaku-13/sloop/internal/camera"
+	"github.com/davidyusaku-13/sloop/internal/events"
 	"github.com/davidyusaku-13/sloop/internal/record"
 )
 
 //go:embed index.html
 var indexHTML []byte
 
-// onlineWindow is how recent the last frame must be for a camera to count as online.
-const onlineWindow = 10 * time.Second
-
 type Server struct {
+	bus     *events.Bus
 	janitor *record.Janitor
 	cameras map[string]*camera.Camera
 	order   []string
 	log     *slog.Logger
 }
 
-func New(cams []*camera.Camera, janitor *record.Janitor, log *slog.Logger) *Server {
-	s := &Server{cameras: make(map[string]*camera.Camera), janitor: janitor, log: log}
+func New(cams []*camera.Camera, janitor *record.Janitor, bus *events.Bus, log *slog.Logger) *Server {
+	s := &Server{cameras: make(map[string]*camera.Camera), janitor: janitor, bus: bus, log: log}
 	for _, c := range cams {
 		s.cameras[c.Config.Name] = c
 		s.order = append(s.order, c.Config.Name)
@@ -44,6 +43,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/cameras/{name}/recordings", s.listRecordings)
 	mux.HandleFunc("GET /api/storage", s.storage)
 	mux.HandleFunc("GET /api/me", s.me)
+	mux.HandleFunc("GET /api/ws", s.websocket)
 	mux.HandleFunc("GET /live/{name}", s.liveStream)
 	mux.HandleFunc("GET /snapshot/{name}", s.snapshot)
 	mux.HandleFunc("GET /recordings/{name}/{file}", s.recording)
@@ -72,17 +72,20 @@ type cameraStatus struct {
 }
 
 func (s *Server) listCameras(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, s.cameraStatuses())
+}
+
+func (s *Server) cameraStatuses() []cameraStatus {
 	out := make([]cameraStatus, 0, len(s.order))
 	for _, name := range s.order {
 		c := s.cameras[name]
-		st := cameraStatus{Name: name, Restarts: c.Restarts(), Recording: c.Config.Record.IsEnabled()}
+		st := cameraStatus{Name: name, Online: c.Online(), Restarts: c.Restarts(), Recording: c.Config.Record.IsEnabled()}
 		if frame, at := c.Live.Latest(); frame != nil {
 			st.LastFrame = &at
-			st.Online = time.Since(at) < onlineWindow
 		}
 		out = append(out, st)
 	}
-	writeJSON(w, out)
+	return out
 }
 
 func (s *Server) listRecordings(w http.ResponseWriter, r *http.Request) {

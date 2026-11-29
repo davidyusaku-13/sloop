@@ -98,40 +98,108 @@ function updateStorage(st) {
   }
 }
 
-function updateStatus(cams) {
-  for (const cam of cams) {
-    const el = document.querySelector(`[data-cam="${CSS.escape(cam.name)}"] .status`);
-    if (!el) continue;
-    el.className = "status " + (cam.online ? "online" : "offline");
-    el.textContent = cam.online ? (cam.recording ? "Live, recording" : "Live") : "Offline, reconnecting";
+// Camera state by name, built from the snapshot and updated by events.
+const cams = new Map();
+
+function showStatus(name) {
+  const cam = cams.get(name);
+  const el = document.querySelector(`[data-cam="${CSS.escape(name)}"] .status`);
+  if (!cam || !el) return;
+  el.className = "status " + (cam.online ? "online" : "offline");
+  el.title = cam.online ? "" : (cam.reason || "");
+  if (cam.online) el.textContent = cam.recording ? "Live, recording" : "Live";
+  else if (cam.retryAt) el.textContent = `Offline, retrying in ${Math.max(1, Math.round((cam.retryAt - Date.now()) / 1000))} s`;
+  else el.textContent = "Offline, reconnecting";
+}
+
+function buildCards(list) {
+  cams.clear();
+  for (const cam of list) cams.set(cam.name, { ...cam });
+  if (!list.length) {
+    root.innerHTML = "<p class='empty'>No cameras in sloop.yml.</p>";
+    return;
+  }
+  // Keep existing cards (and their live images) when the same cameras come back.
+  const same = list.length === root.querySelectorAll(".cam").length &&
+    list.every((cam) => root.querySelector(`[data-cam="${CSS.escape(cam.name)}"]`));
+  if (!same) {
+    root.replaceChildren(...list.map((cam) => {
+      const card = cameraCard(cam);
+      card.dataset.cam = cam.name;
+      return card;
+    }));
+  }
+  for (const cam of list) showStatus(cam.name);
+}
+
+function reloadOpenRecordings() {
+  for (const card of document.querySelectorAll(".cam")) {
+    const details = card.querySelector("details");
+    if (details.open) loadRecordings(card.dataset.cam, details.querySelector("ul"));
   }
 }
 
-async function refresh() {
-  try {
-    const res = await fetch("/api/cameras");
-    if (res.status === 401) {
-      // The session ended, for example after a password change.
-      location.href = "/login?next=" + encodeURIComponent(location.pathname);
-      return;
-    }
-    const cams = await res.json();
-    if (!root.querySelector(".cam")) {
-      root.replaceChildren(...cams.map((cam) => {
-        const card = cameraCard(cam);
-        card.dataset.cam = cam.name;
-        return card;
-      }));
-    }
-    updateStatus(cams);
-    updateStorage(await (await fetch("/api/storage")).json());
-  } catch {
-    for (const el of document.querySelectorAll(".status")) {
-      el.className = "status offline";
-      el.textContent = "Sloop is not responding";
-    }
+function handle(msg) {
+  const cam = msg.camera && cams.get(msg.camera);
+  switch (msg.type) {
+    case "snapshot":
+      buildCards(msg.data.cameras);
+      updateStorage(msg.data.storage);
+      break;
+    case "camera.online":
+      if (cam) Object.assign(cam, { online: true, reason: "", retryAt: 0 });
+      break;
+    case "camera.offline":
+      if (cam) Object.assign(cam, { online: false, reason: msg.data.reason });
+      break;
+    case "camera.restarting":
+      if (cam) Object.assign(cam, { online: false, retryAt: Date.now() + msg.data.retry_in_seconds * 1000 });
+      break;
+    case "storage.status":
+    case "storage.low":
+    case "storage.ok":
+      updateStorage(msg.data);
+      break;
+    case "storage.deleted":
+      reloadOpenRecordings();
+      break;
+  }
+  if (cam) showStatus(msg.camera);
+}
+
+function showDisconnected() {
+  for (const el of document.querySelectorAll(".status")) {
+    el.className = "status offline";
+    el.textContent = "Sloop is not responding";
   }
 }
+
+let retryDelay = 1000;
+
+function connect() {
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/ws`);
+  ws.onopen = () => { retryDelay = 1000; };
+  ws.onmessage = (e) => handle(JSON.parse(e.data));
+  ws.onclose = async () => {
+    // A refused connection may mean the session ended, for example after a
+    // password change. /api/me tells us; it answers 401 then.
+    try {
+      if ((await fetch("/api/me")).status === 401) {
+        location.href = "/login?next=" + encodeURIComponent(location.pathname);
+        return;
+      }
+    } catch {
+      showDisconnected();
+    }
+    setTimeout(connect, retryDelay);
+    retryDelay = Math.min(retryDelay * 2, 30000);
+  };
+}
+
+// Count down "retrying in N s" between events.
+setInterval(() => {
+  for (const [name, cam] of cams) if (!cam.online && cam.retryAt) showStatus(name);
+}, 1000);
 
 async function loadUser() {
   const { user } = await (await fetch("/api/me")).json();
@@ -141,8 +209,7 @@ async function loadUser() {
 }
 
 loadUser();
-refresh();
-setInterval(refresh, 3000);
+connect();
 </script>
 </body>
 </html>

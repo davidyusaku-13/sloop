@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/davidyusaku-13/sloop/internal/events"
 )
 
 const cookieName = "sloop_session"
@@ -37,14 +39,22 @@ type Auth struct {
 	store   *Store
 	limiter *limiter
 	log     *slog.Logger
+	bus     *events.Bus
 	now     func() time.Time
 
 	reloadMu   sync.Mutex
 	lastReload time.Time
 }
 
-func New(store *Store, log *slog.Logger) *Auth {
-	return &Auth{store: store, limiter: newLimiter(), log: log, now: time.Now}
+// LoginData is the Data of auth.login and auth.login_failed events.
+type LoginData struct {
+	User string `json:"user"`
+	IP   string `json:"ip"`
+}
+
+// New creates the login guard. bus may be nil.
+func New(store *Store, log *slog.Logger, bus *events.Bus) *Auth {
+	return &Auth{store: store, limiter: newLimiter(), log: log, bus: bus, now: time.Now}
 }
 
 // Protect serves /login and /logout itself and passes every other request
@@ -121,12 +131,14 @@ func (a *Auth) submitLogin(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		a.limiter.fail(ip, now)
 		a.log.Warn("failed login", "user", view.User, "ip", ip)
+		a.bus.Publish(events.Event{Type: events.LoginFailed, Data: LoginData{User: view.User, IP: ip}})
 		view.Error = "Wrong username or password."
 		a.renderLogin(w, http.StatusUnauthorized, view)
 		return
 	}
 	a.limiter.succeed(ip)
 	a.log.Info("login", "user", view.User, "ip", ip)
+	a.bus.Publish(events.Event{Type: events.Login, Data: LoginData{User: view.User, IP: ip}})
 	http.SetCookie(w, &http.Cookie{
 		Name:     cookieName,
 		Value:    a.store.newToken(view.User, version, now),

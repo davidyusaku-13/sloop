@@ -5,8 +5,11 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/davidyusaku-13/sloop/internal/events"
 )
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -54,7 +57,7 @@ func dirSize(t *testing.T, root string) uint64 {
 }
 
 func newTestJanitor(t *testing.T, p Policy, free uint64) *Janitor {
-	j := NewJanitor(p, quiet)
+	j := NewJanitor(p, quiet, nil)
 	j.diskSpace = fakeDisk(t, p.Root, free)
 	return j
 }
@@ -166,6 +169,40 @@ func TestJanitorCleansRemovedCameras(t *testing.T) {
 	}
 	if exists(gone) {
 		t.Error("old recordings of a camera removed from the config should follow the global retention")
+	}
+}
+
+func TestJanitorPublishesLowAndOK(t *testing.T) {
+	root := t.TempDir()
+	now := time.Now()
+	segment(t, root, "phone", now, now, 10)
+	bus := events.NewBus()
+	sub := bus.Subscribe(16)
+	defer sub.Close()
+
+	free := uint64(0)
+	j := NewJanitor(Policy{Root: root, MinFree: 100}, quiet, bus)
+	j.diskSpace = func(string) (uint64, uint64, error) { return free, 1 << 30, nil }
+
+	types := func() []string {
+		var out []string
+		for len(sub.C()) > 0 {
+			out = append(out, (<-sub.C()).Type)
+		}
+		return out
+	}
+	j.RunOnce(now) // low from the start
+	if got := types(); !slices.Equal(got, []string{events.StorageStatus, events.StorageLow}) {
+		t.Errorf("first pass: %v", got)
+	}
+	j.RunOnce(now) // still low: no repeat
+	if got := types(); !slices.Equal(got, []string{events.StorageStatus}) {
+		t.Errorf("still low: %v", got)
+	}
+	free = 1000
+	j.RunOnce(now) // recovered
+	if got := types(); !slices.Equal(got, []string{events.StorageStatus, events.StorageOK}) {
+		t.Errorf("recovered: %v", got)
 	}
 }
 

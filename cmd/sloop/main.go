@@ -20,6 +20,7 @@ import (
 	"github.com/davidyusaku-13/sloop/internal/auth"
 	"github.com/davidyusaku-13/sloop/internal/camera"
 	"github.com/davidyusaku-13/sloop/internal/config"
+	"github.com/davidyusaku-13/sloop/internal/events"
 	"github.com/davidyusaku-13/sloop/internal/record"
 	"github.com/davidyusaku-13/sloop/internal/tlsutil"
 	"github.com/davidyusaku-13/sloop/internal/web"
@@ -70,13 +71,14 @@ func run(configPath string, log *slog.Logger) error {
 	if err := os.MkdirAll(cfg.Storage.Path, 0o755); err != nil {
 		return fmt.Errorf("create storage folder: %w", err)
 	}
+	bus := events.NewBus()
 	janitor := record.NewJanitor(record.Policy{
 		Root:             cfg.Storage.Path,
 		RetainDays:       cfg.Storage.RetainDays,
 		CameraRetainDays: cfg.CameraRetainDays(),
 		MinFree:          cfg.Storage.MinFreeBytes(),
 		MaxSize:          cfg.Storage.MaxSizeBytes(),
-	}, log)
+	}, log, bus)
 	// Clean up once before cameras start, in case the disk is already full.
 	if err := janitor.RunOnce(time.Now()); err != nil {
 		return fmt.Errorf("check storage: %w", err)
@@ -88,15 +90,15 @@ func run(configPath string, log *slog.Logger) error {
 	var wg sync.WaitGroup
 	cams := make([]*camera.Camera, 0, len(cfg.Cameras))
 	for _, cc := range cfg.CameraList() {
-		cam := camera.New(cc, cfg.Storage.Path, log)
+		cam := camera.New(cc, cfg.Storage.Path, log, bus)
 		cams = append(cams, cam)
 		wg.Go(func() { cam.Run(ctx) })
 	}
 	wg.Go(func() { janitor.Run(ctx, time.Minute) })
 
-	handler := web.New(cams, janitor, log).Handler()
+	handler := web.New(cams, janitor, bus, log).Handler()
 	if cfg.Auth.IsEnabled() {
-		guard, err := setupAuth(cfg.Auth.UsersFile, log)
+		guard, err := setupAuth(cfg.Auth.UsersFile, log, bus)
 		if err != nil {
 			stop()
 			wg.Wait()
@@ -160,7 +162,7 @@ func run(configPath string, log *slog.Logger) error {
 
 // setupAuth opens the users file and, on first start, creates an admin user
 // with a random password that is printed once.
-func setupAuth(usersFile string, log *slog.Logger) (*auth.Auth, error) {
+func setupAuth(usersFile string, log *slog.Logger, bus *events.Bus) (*auth.Auth, error) {
 	store, err := auth.Open(usersFile)
 	if err != nil {
 		return nil, fmt.Errorf("open users file: %w", err)
@@ -175,7 +177,7 @@ func setupAuth(usersFile string, log *slog.Logger) (*auth.Auth, error) {
 		fmt.Fprintf(os.Stderr, "\n  Created user \"admin\" with password: %s\n"+
 			"  Save it now; it won't be shown again. Change it with: sloop.exe user passwd admin\n\n", password)
 	}
-	return auth.New(store, log), nil
+	return auth.New(store, log, bus), nil
 }
 
 // setupTLS loads the user's certificate, or the self-signed one in

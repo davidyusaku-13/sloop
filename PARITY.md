@@ -175,8 +175,9 @@ Frigate: [frigate/api](FUNCTIONS.md#frigateapi) (327),
 
 | Feature | Frigate | Sloop | Plan |
 |---|---|---|---|
-| REST API | ✅ (hundreds of endpoints) | 🟡 (6 endpoints) | Grows with each feature |
-| WebSocket for live updates | ✅ | ❌ | Later 📴 (camera status works with cameras off) |
+| REST API | ✅ (hundreds of endpoints) | 🟡 (9 routes, including the page, live view, and recordings) | Grows with each feature |
+| Internal event bus | ✅ (`Dispatcher` in `frigate/comms`) | ✅ (`internal/events`: camera, storage, and login events) | |
+| WebSocket for live updates | ✅ | ✅ (`/api/ws`: snapshot, then camera and storage events) | |
 | Frigate-compatible API | n/a | ❌ | Undecided 📴 (would let Frigate apps such as viewers work with Sloop) |
 | API documentation (OpenAPI) | ✅ (`docs/static/frigate-api.yaml`) | ❌ | Later 📴 |
 | Public health check | ✅ (`is_healthy`, at `/api/`) | ❌ | Later 📴 |
@@ -286,7 +287,6 @@ real or fake.
 | Logs page | Web UI | Frigate |
 | Install as an app (PWA) | Web UI | Frigate |
 | Translations (if no longer skipped) | Web UI | Frigate |
-| WebSocket for live updates | API | Frigate |
 | API documentation (OpenAPI) | API | Frigate |
 | Public health check | API | Frigate |
 | Frigate-compatible API (undecided) | API | Sloop idea |

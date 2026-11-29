@@ -8,6 +8,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/davidyusaku-13/sloop/internal/events"
 )
 
 const day = 24 * time.Hour
@@ -50,14 +52,23 @@ type Status struct {
 type Janitor struct {
 	policy    Policy
 	log       *slog.Logger
+	bus       *events.Bus
 	diskSpace func(string) (free, total uint64, err error)
 
-	mu     sync.Mutex
-	status Status
+	mu      sync.Mutex
+	status  Status
+	checked bool
 }
 
-func NewJanitor(p Policy, log *slog.Logger) *Janitor {
-	return &Janitor{policy: p, log: log, diskSpace: DiskSpace}
+// DeletedData is the Data of a storage.deleted event.
+type DeletedData struct {
+	Count     int    `json:"count"`
+	FreeBytes uint64 `json:"free_bytes"`
+}
+
+// NewJanitor creates a janitor. bus may be nil.
+func NewJanitor(p Policy, log *slog.Logger, bus *events.Bus) *Janitor {
+	return &Janitor{policy: p, log: log, bus: bus, diskSpace: DiskSpace}
 }
 
 // Status returns the result of the latest pass.
@@ -214,8 +225,20 @@ func (j *Janitor) RunOnce(now time.Time) error {
 	}
 
 	j.mu.Lock()
-	j.status = st
+	wasLow, first := j.status.LowSpace, !j.checked
+	j.status, j.checked = st, true
 	j.mu.Unlock()
+
+	j.bus.Publish(events.Event{Type: events.StorageStatus, Time: now, Data: st})
+	if deleted > 0 {
+		j.bus.Publish(events.Event{Type: events.StorageDeleted, Time: now, Data: DeletedData{Count: deleted, FreeBytes: free}})
+	}
+	switch {
+	case st.LowSpace && (first || !wasLow):
+		j.bus.Publish(events.Event{Type: events.StorageLow, Time: now, Data: st})
+	case !st.LowSpace && wasLow:
+		j.bus.Publish(events.Event{Type: events.StorageOK, Time: now, Data: st})
+	}
 	return nil
 }
 

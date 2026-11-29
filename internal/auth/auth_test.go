@@ -143,7 +143,7 @@ func TestSafeNext(t *testing.T) {
 
 func TestProtectFlow(t *testing.T) {
 	s, _ := newStore(t)
-	a := New(s, quiet)
+	a := New(s, quiet, nil)
 	app := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, "hello "+UserFrom(r.Context()))
 	})
@@ -191,7 +191,7 @@ func TestProtectFlow(t *testing.T) {
 
 func TestProtectBlocksBruteForce(t *testing.T) {
 	s, _ := newStore(t)
-	srv := httptest.NewServer(New(s, quiet).Protect(http.NotFoundHandler()))
+	srv := httptest.NewServer(New(s, quiet, nil).Protect(http.NotFoundHandler()))
 	defer srv.Close()
 	for range maxFailures {
 		http.PostForm(srv.URL+"/login", url.Values{"user": {"admin"}, "password": {"guess"}})

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/davidyusaku-13/sloop/internal/config"
+	"github.com/davidyusaku-13/sloop/internal/events"
 	"github.com/davidyusaku-13/sloop/internal/live"
 )
 
@@ -35,20 +36,51 @@ type Camera struct {
 	Live      *live.Broadcaster
 
 	log      *slog.Logger
+	bus      *events.Bus
 	restarts atomic.Int64
+	// online is true from the first frame of a stream until it stops.
+	online atomic.Bool
 }
 
-func New(cfg *config.Camera, storageRoot string, log *slog.Logger) *Camera {
+// New creates a camera. bus may be nil.
+func New(cfg *config.Camera, storageRoot string, log *slog.Logger, bus *events.Bus) *Camera {
 	return &Camera{
 		Config:    cfg,
 		RecordDir: filepath.Join(storageRoot, cfg.Name),
 		Live:      live.NewBroadcaster(),
 		log:       log.With("camera", cfg.Name),
+		bus:       bus,
 	}
 }
 
 // Restarts reports how many times ffmpeg has been restarted.
 func (c *Camera) Restarts() int64 { return c.restarts.Load() }
+
+// Online reports whether the camera is sending frames.
+func (c *Camera) Online() bool { return c.online.Load() }
+
+// OfflineData is the Data of a camera.offline event.
+type OfflineData struct {
+	Reason string `json:"reason"`
+}
+
+// RestartingData is the Data of a camera.restarting event.
+type RestartingData struct {
+	Error    string  `json:"error,omitempty"`
+	RetryIn  float64 `json:"retry_in_seconds"`
+	Restarts int64   `json:"restarts"`
+}
+
+func (c *Camera) publish(typ string, data any) {
+	c.bus.Publish(events.Event{Type: typ, Camera: c.Config.Name, Data: data})
+}
+
+func (c *Camera) setOffline(reason string) {
+	if c.online.Swap(false) {
+		c.log.Warn("camera offline", "reason", reason)
+		c.publish(events.CameraOffline, OfflineData{Reason: reason})
+	}
+}
 
 // Run keeps ffmpeg running until ctx is canceled, restarting it with
 // exponential backoff when it exits or stalls.
@@ -63,14 +95,25 @@ func (c *Camera) Run(ctx context.Context) {
 		c.log.Info("starting ffmpeg")
 		err := c.runOnce(ctx)
 		if ctx.Err() != nil {
+			c.online.Store(false)
 			c.log.Info("stopped")
 			return
 		}
+		reason := "stream ended"
+		if err != nil {
+			reason = err.Error()
+		}
+		c.setOffline(reason)
 		if time.Since(started) > stableRun {
 			backoff = time.Second
 		}
-		c.restarts.Add(1)
+		restarts := c.restarts.Add(1)
 		c.log.Warn("ffmpeg exited, restarting", "err", err, "in", backoff)
+		data := RestartingData{RetryIn: backoff.Seconds(), Restarts: restarts}
+		if err != nil {
+			data.Error = err.Error()
+		}
+		c.publish(events.CameraRestarting, data)
 		select {
 		case <-ctx.Done():
 			return
@@ -118,6 +161,10 @@ func (c *Camera) runOnce(ctx context.Context) error {
 	readErr := live.ReadFrames(stdout, func(frame []byte) {
 		lastFrame.Store(time.Now().UnixNano())
 		c.Live.Publish(frame)
+		if !c.online.Swap(true) {
+			c.log.Info("camera online")
+			c.publish(events.CameraOnline, nil)
+		}
 	})
 	waitErr := cmd.Wait()
 	if readErr != nil && !errors.Is(readErr, os.ErrClosed) {
@@ -136,6 +183,7 @@ func (c *Camera) watchStall(ctx context.Context, lastFrame *atomic.Int64, stop c
 		case <-ticker.C:
 			if since := time.Since(time.Unix(0, lastFrame.Load())); since > stallTimeout {
 				c.log.Warn("no frames, restarting stream", "for", since.Round(time.Second))
+				c.setOffline(fmt.Sprintf("no frames for %s", since.Round(time.Second)))
 				stop()
 				return
 			}

@@ -1,0 +1,125 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/davidyusaku-13/sloop/internal/camera"
+	"github.com/davidyusaku-13/sloop/internal/config"
+	"github.com/davidyusaku-13/sloop/internal/events"
+	"github.com/davidyusaku-13/sloop/internal/record"
+)
+
+var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
+
+func newTestServer(t *testing.T) (*httptest.Server, *events.Bus) {
+	t.Helper()
+	bus := events.NewBus()
+	cam := camera.New(&config.Camera{Name: "phone", URL: "rtsp://x"}, t.TempDir(), quiet, bus)
+	janitor := record.NewJanitor(record.Policy{Root: t.TempDir()}, quiet, bus)
+	srv := httptest.NewServer(New([]*camera.Camera{cam}, janitor, bus, quiet).Handler())
+	t.Cleanup(srv.Close)
+	return srv, bus
+}
+
+func dial(t *testing.T, srv *httptest.Server) *websocket.Conn {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/ws", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.CloseNow() })
+	return conn
+}
+
+type message struct {
+	Type   string          `json:"type"`
+	Camera string          `json:"camera"`
+	Data   json.RawMessage `json:"data"`
+}
+
+func read(t *testing.T, conn *websocket.Conn) message {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, raw, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m message
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func TestWebSocketSnapshotThenEvents(t *testing.T) {
+	srv, bus := newTestServer(t)
+	conn := dial(t, srv)
+
+	first := read(t, conn)
+	if first.Type != snapshotType {
+		t.Fatalf("first message = %s, want snapshot", first.Type)
+	}
+	var snap struct {
+		Cameras []cameraStatus `json:"cameras"`
+	}
+	json.Unmarshal(first.Data, &snap)
+	if len(snap.Cameras) != 1 || snap.Cameras[0].Name != "phone" || snap.Cameras[0].Online {
+		t.Errorf("snapshot cameras = %+v", snap.Cameras)
+	}
+
+	// Login events are internal; the camera event after it must arrive next.
+	bus.Publish(events.Event{Type: events.LoginFailed, Data: map[string]string{"user": "x"}})
+	bus.Publish(events.Event{Type: events.CameraOnline, Camera: "phone"})
+	if m := read(t, conn); m.Type != events.CameraOnline || m.Camera != "phone" {
+		t.Errorf("got %+v, want camera.online for phone", m)
+	}
+}
+
+func TestWebSocketDropsClientThatFallsBehind(t *testing.T) {
+	srv, bus := newTestServer(t)
+	conn := dial(t, srv)
+	read(t, conn) // snapshot
+
+	// Publish far more than the buffer while the client reads nothing.
+	for range wsBuffer * 20 {
+		bus.Publish(events.Event{Type: events.StorageStatus, Data: strings.Repeat("x", 4096)})
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for {
+		if _, _, err := conn.Read(ctx); err != nil {
+			if websocket.CloseStatus(err) != websocket.StatusTryAgainLater {
+				t.Fatalf("closed with %v, want StatusTryAgainLater", err)
+			}
+			return
+		}
+	}
+}
+
+func TestWebSocketRejectsOtherOrigins(t *testing.T) {
+	srv, _ := newTestServer(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/ws", &websocket.DialOptions{
+		HTTPHeader: http.Header{"Origin": {"https://evil.example"}},
+	})
+	if err == nil {
+		t.Fatal("a page on another site could open the socket")
+	}
+	if resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Errorf("got %v, want 403", resp)
+	}
+}
