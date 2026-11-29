@@ -22,6 +22,11 @@ storage:
   # Delete recordings older than this many days. 0 keeps everything.
   # A camera can override it with record.retain_days.
   retain_days: 3
+  # Delete recordings WITHOUT motion once they're this many days old (0.5 is
+  # 12 hours). Recordings with motion stay until retain_days. 0 keeps
+  # everything until retain_days. Cameras with motion.enabled: false aren't
+  # affected. A camera can override it with record.continuous_days.
+  continuous_days: 0
   # Keep at least this much space free on the disk. When free space drops
   # below it, Sloop deletes the oldest recordings first.
   min_free_gb: 5

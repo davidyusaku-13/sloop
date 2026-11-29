@@ -1,6 +1,7 @@
 package record
 
 import (
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -213,5 +214,70 @@ func TestDiskSpaceReal(t *testing.T) {
 	}
 	if total == 0 || free > total {
 		t.Errorf("free=%d total=%d", free, total)
+	}
+}
+
+func TestJanitorDeletesOldRecordingsWithoutMotion(t *testing.T) {
+	root := t.TempDir()
+	now := time.Now().Truncate(time.Second)
+	base := now.Add(-3 * day)
+	seg := func(camera string, start time.Time) string {
+		return segment(t, root, camera, start, start.Add(time.Minute), 10)
+	}
+	still1 := seg("phone", base)
+	moving := seg("phone", base.Add(time.Minute))
+	still2 := seg("phone", base.Add(2*time.Minute))
+	recent := seg("phone", now.Add(-2*time.Hour)) // younger than continuous_days
+	newest := seg("phone", now.Add(-time.Minute))
+	doorOld := seg("door", base) // door has no continuous_days
+
+	var asked []string
+	j := newTestJanitor(t, Policy{
+		Root:           root,
+		RetainDays:     7,
+		ContinuousDays: map[string]float64{"phone": 1},
+		MotionPeriods: func(camera string, from, to time.Time) ([]Period, error) {
+			asked = append(asked, camera)
+			// Motion from 70 s to 80 s into the second segment's minute.
+			return []Period{{Start: base.Add(70 * time.Second), End: base.Add(80 * time.Second)}}, nil
+		},
+	}, 1<<40)
+	if err := j.RunOnce(now); err != nil {
+		t.Fatal(err)
+	}
+	if exists(still1) || exists(still2) {
+		t.Error("3-day-old segments without motion should be deleted (continuous_days 1)")
+	}
+	if !exists(moving) {
+		t.Error("the segment with motion should stay until retain_days")
+	}
+	if !exists(recent) || !exists(newest) {
+		t.Error("segments younger than continuous_days should stay")
+	}
+	if !exists(doorOld) {
+		t.Error("a camera without continuous_days keeps everything until retain_days")
+	}
+	if len(asked) != 1 || asked[0] != "phone" {
+		t.Errorf("motion periods asked for %v, want only phone", asked)
+	}
+}
+
+func TestJanitorKeepsEverythingWhenMotionIsUnknown(t *testing.T) {
+	root := t.TempDir()
+	now := time.Now().Truncate(time.Second)
+	old := segment(t, root, "phone", now.Add(-3*day), now.Add(-3*day+time.Minute), 10)
+	segment(t, root, "phone", now.Add(-time.Minute), now, 10)
+	j := newTestJanitor(t, Policy{
+		Root:           root,
+		ContinuousDays: map[string]float64{"phone": 1},
+		MotionPeriods: func(string, time.Time, time.Time) ([]Period, error) {
+			return nil, errors.New("database is locked")
+		},
+	}, 1<<40)
+	if err := j.RunOnce(now); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(old) {
+		t.Error("without motion data, nothing may be deleted for lack of motion")
 	}
 }

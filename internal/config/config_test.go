@@ -182,3 +182,44 @@ func TestMotionMasks(t *testing.T) {
 		t.Errorf("empty mask: got %v", err)
 	}
 }
+
+func TestContinuousDays(t *testing.T) {
+	cfg, err := Parse([]byte(`storage:
+  retain_days: 7
+  continuous_days: 1
+cameras:
+  phone:
+    url: rtsp://x
+  door:
+    url: rtsp://y
+    record:
+      continuous_days: 0.5
+  garage:
+    url: rtsp://z
+    record:
+      continuous_days: 0
+  shed:
+    url: rtsp://w
+    motion:
+      enabled: false
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := cfg.CameraContinuousDays()
+	// garage turns it off; shed has no motion detection, so all its
+	// recordings would look motionless and it must not be listed.
+	if len(got) != 2 || got["phone"] != 1 || got["door"] != 0.5 {
+		t.Errorf("CameraContinuousDays() = %v, want phone 1 and door 0.5", got)
+	}
+
+	for name, yml := range map[string]string{
+		"longer than retain_days": "storage:\n  retain_days: 2\n  continuous_days: 3\ncameras:\n  phone:\n    url: rtsp://x\n",
+		"motion off":              "cameras:\n  phone:\n    url: rtsp://x\n    record:\n      continuous_days: 1\n    motion:\n      enabled: false\n",
+		"negative":                "storage:\n  continuous_days: -1\ncameras:\n  phone:\n    url: rtsp://x\n",
+	} {
+		if _, err := Parse([]byte(yml)); err == nil || !strings.Contains(err.Error(), "continuous_days") {
+			t.Errorf("%s: got %v, want a continuous_days error", name, err)
+		}
+	}
+}

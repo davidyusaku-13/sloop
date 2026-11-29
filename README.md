@@ -100,14 +100,20 @@ Sloop checks the recordings folder every minute and deletes, oldest first:
 
 - recordings older than `storage.retain_days` (a camera can override it with
   `record.retain_days`)
+- recordings without [motion](#motion-detection) older than
+  `storage.continuous_days`, when it's set (a camera can override it with
+  `record.continuous_days`). Recordings with motion stay until
+  `retain_days`. At 4 Mbit/s a camera records about 1.8 GB a day, so with
+  `continuous_days: 1` a quiet camera keeps about one day of video, and
+  only its motion beyond that.
 - the oldest recordings when all of them together pass `storage.max_size_gb`
 - the oldest recordings when the disk has less than `storage.min_free_gb`
   free (5 GB by default)
 
 It never deletes the segment a camera is still writing. If the disk stays
 full anyway, for example because other files fill it, the web page shows a
-warning. A phone at 1080p records about 8 GB an hour, so lowering the
-resolution in IP Webcam makes recordings last much longer.
+warning. Sloop Camera records about 1.8 GB a day; IP Webcam at 1080p about
+8 GB an hour, so lowering its resolution makes recordings last much longer.
 
 Sloop keeps an index of the recordings in `recordings/sloop.db` (SQLite),
 so the recordings list and its per-day summary load quickly. The MP4 files

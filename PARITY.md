@@ -115,7 +115,7 @@ Frigate: [frigate/record](FUNCTIONS.md#frigaterecord) (66), `storage.py` in
 | Continuous recording without re-encoding | ✅ | ✅ (MP4 segments) | |
 | Record audio | ✅ | ✅ (optional) | |
 | Delete recordings after N days | ✅ (per camera) | ✅ (global, with per-camera overrides) | |
-| Keep only segments with motion or objects | ✅ (`mode: motion`, `active_objects`) | ❌ (segments know their motion now) | **Next** |
+| Keep only segments with motion or objects | ✅ (`record.continuous.days` and `record.motion.days`) | 🟡 (motion: `continuous_days` next to `retain_days`; objects need object detection) | |
 | Longer retention for alerts and detections | ✅ | ❌ | Next |
 | Pre-capture and post-capture around events | ✅ | ❌ | Next |
 | Delete oldest recordings when the disk is nearly full | ✅ | ✅ (`min_free_gb`, checked every minute) | |
@@ -309,7 +309,7 @@ real or fake.
 
 1. ~~**Motion detection:** port `frigate/motion`, run it on the preview
    frames, and mark segments that contain motion.~~ Done, with masks.
-   Next: keep only segments with motion.
+   ~~Then: keep only segments with motion.~~ Done (`continuous_days`).
 2. ~~**Storage safety:** delete the oldest recordings when the disk is nearly
    full, and retain per camera.~~ Done.
 3. **Object detection on CPU:** ONNX model, run only where motion is.

@@ -75,17 +75,6 @@ func run(configPath string, log *slog.Logger) error {
 		return fmt.Errorf("create storage folder: %w", err)
 	}
 	bus := events.NewBus()
-	janitor := record.NewJanitor(record.Policy{
-		Root:             cfg.Storage.Path,
-		RetainDays:       cfg.Storage.RetainDays,
-		CameraRetainDays: cfg.CameraRetainDays(),
-		MinFree:          cfg.Storage.MinFreeBytes(),
-		MaxSize:          cfg.Storage.MaxSizeBytes(),
-	}, log, bus)
-	// Clean up once before cameras start, in case the disk is already full.
-	if err := janitor.RunOnce(time.Now()); err != nil {
-		return fmt.Errorf("check storage: %w", err)
-	}
 
 	// The recordings index lives next to the recordings. It's rebuilt from
 	// the files when missing, so the first start after an upgrade may take
@@ -95,6 +84,39 @@ func run(configPath string, log *slog.Logger) error {
 		return err
 	}
 	defer cat.Close()
+
+	// watchers is filled in as cameras are created, before the janitor's
+	// Run starts, so it sees motion periods that haven't ended yet.
+	watchers := map[string]*motion.Watcher{}
+	janitor := record.NewJanitor(record.Policy{
+		Root:             cfg.Storage.Path,
+		RetainDays:       cfg.Storage.RetainDays,
+		CameraRetainDays: cfg.CameraRetainDays(),
+		MinFree:          cfg.Storage.MinFreeBytes(),
+		MaxSize:          cfg.Storage.MaxSizeBytes(),
+		ContinuousDays:   cfg.CameraContinuousDays(),
+		MotionPeriods: func(camera string, from, to time.Time) ([]record.Period, error) {
+			periods, err := cat.Motion(context.Background(), camera, from, to, 0)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]record.Period, 0, len(periods)+1)
+			for _, p := range periods {
+				out = append(out, record.Period{Start: p.Start, End: p.End})
+			}
+			if w := watchers[camera]; w != nil {
+				if active, since := w.Active(); active {
+					out = append(out, record.Period{Start: since, End: time.Now()})
+				}
+			}
+			return out, nil
+		},
+	}, log, bus)
+	// Clean up once before cameras start, in case the disk is already full.
+	if err := janitor.RunOnce(time.Now()); err != nil {
+		return fmt.Errorf("check storage: %w", err)
+	}
+
 	segLen := segmentLengths(cfg)
 	if n, err := cat.Sync(context.Background(), cfg.Storage.Path, segLen); err != nil {
 		return fmt.Errorf("index recordings: %w", err)
@@ -119,6 +141,7 @@ func run(configPath string, log *slog.Logger) error {
 					log.Error("saving a motion period failed", "camera", name, "err", err)
 				}
 			}
+			watchers[name] = cam.Motion
 			wg.Go(func() { cam.Motion.Run(ctx) })
 		}
 	}

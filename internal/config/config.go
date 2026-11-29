@@ -74,6 +74,12 @@ type Storage struct {
 	// RetainDays deletes recordings older than this many days. 0 keeps
 	// everything. Cameras can override it with record.retain_days.
 	RetainDays int `yaml:"retain_days"`
+	// ContinuousDays deletes recordings without motion once they're this many
+	// days old (0.5 is 12 hours), while those with motion stay until
+	// retain_days. 0, the default, keeps everything until retain_days.
+	// Cameras can override it with record.continuous_days. Like Frigate's
+	// record.continuous.days next to record.motion.days.
+	ContinuousDays float64 `yaml:"continuous_days"`
 	// MinFreeGB is the free space to keep on the disk. When free space drops
 	// below it, the oldest recordings are deleted. Defaults to 5.
 	MinFreeGB *float64 `yaml:"min_free_gb"`
@@ -219,6 +225,8 @@ type Record struct {
 	Audio          bool  `yaml:"audio"`
 	// RetainDays overrides storage.retain_days for this camera. 0 keeps everything.
 	RetainDays *int `yaml:"retain_days"`
+	// ContinuousDays overrides storage.continuous_days for this camera.
+	ContinuousDays *float64 `yaml:"continuous_days"`
 }
 
 type Live struct {
@@ -316,6 +324,9 @@ func (c *Config) validate() error {
 	if c.Storage.RetainDays < 0 {
 		errs = append(errs, errors.New("storage.retain_days must be 0 or more"))
 	}
+	if c.Storage.ContinuousDays < 0 {
+		errs = append(errs, errors.New("storage.continuous_days must be 0 or more"))
+	}
 	if *c.Storage.MinFreeGB < 0 || c.Storage.MaxSizeGB < 0 {
 		errs = append(errs, errors.New("storage.min_free_gb and storage.max_size_gb must be 0 or more"))
 	}
@@ -328,6 +339,17 @@ func (c *Config) validate() error {
 		}
 		if d := cam.Record.RetainDays; d != nil && *d < 0 {
 			errs = append(errs, fmt.Errorf("camera %q: record.retain_days must be 0 or more", cam.Name))
+		}
+		if d := cam.Record.ContinuousDays; d != nil {
+			switch {
+			case *d < 0:
+				errs = append(errs, fmt.Errorf("camera %q: record.continuous_days must be 0 or more", cam.Name))
+			case *d > 0 && !cam.Motion.IsEnabled():
+				errs = append(errs, fmt.Errorf("camera %q: record.continuous_days needs motion detection, which is off (motion.enabled: false)", cam.Name))
+			}
+		}
+		if cont, retain := c.continuousDays(cam), c.retainDays(cam); cont > 0 && retain > 0 && cont > float64(retain) {
+			errs = append(errs, fmt.Errorf("camera %q: continuous_days (%g) is longer than retain_days (%d), so it would never apply", cam.Name, cont, retain))
 		}
 		if cam.Record.SegmentSeconds < 5 {
 			errs = append(errs, fmt.Errorf("camera %q: record.segment_seconds must be at least 5", cam.Name))
@@ -372,6 +394,34 @@ func (c *Config) CameraList() []*Camera {
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
 	return list
+}
+
+func (c *Config) retainDays(cam *Camera) int {
+	if cam.Record.RetainDays != nil {
+		return *cam.Record.RetainDays
+	}
+	return c.Storage.RetainDays
+}
+
+func (c *Config) continuousDays(cam *Camera) float64 {
+	if cam.Record.ContinuousDays != nil {
+		return *cam.Record.ContinuousDays
+	}
+	return c.Storage.ContinuousDays
+}
+
+// CameraContinuousDays returns, for each camera with motion detection on
+// and a continuous_days above 0, after how many days its recordings without
+// motion are deleted. Cameras without motion detection aren't listed: all
+// their recordings would look motionless.
+func (c *Config) CameraContinuousDays() map[string]float64 {
+	out := map[string]float64{}
+	for name, cam := range c.Cameras {
+		if d := c.continuousDays(cam); d > 0 && cam.Motion.IsEnabled() {
+			out[name] = d
+		}
+	}
+	return out
 }
 
 // CameraRetainDays returns the cameras that override storage.retain_days.

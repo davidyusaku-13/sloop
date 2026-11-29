@@ -25,7 +25,18 @@ type Policy struct {
 	MinFree uint64
 	// MaxSize caps all recordings together, in bytes. 0 means no cap.
 	MaxSize uint64
+	// ContinuousDays holds, per camera, after how many days recordings
+	// without motion are deleted. Cameras not listed keep them until
+	// RetainDays.
+	ContinuousDays map[string]float64
+	// MotionPeriods returns a camera's motion periods that overlap
+	// [from, to]. It's needed when ContinuousDays is set. When it fails,
+	// nothing is deleted for lack of motion in that pass.
+	MotionPeriods func(camera string, from, to time.Time) ([]Period, error)
 }
+
+// Period is a span of time with motion.
+type Period struct{ Start, End time.Time }
 
 // Usage is one camera's share of the recordings folder.
 type Usage struct {
@@ -130,6 +141,7 @@ func (j *Janitor) RunOnce(now time.Time) error {
 			}
 			older = kept
 		}
+		older = j.dropMotionless(camera, older, now, &removed)
 		byCamera[camera] = append(older, keep...)
 		deletable = append(deletable, older...)
 	}
@@ -242,6 +254,49 @@ func (j *Janitor) RunOnce(now time.Time) error {
 		j.bus.Publish(events.Event{Type: events.StorageOK, Time: now, Data: st})
 	}
 	return nil
+}
+
+// dropMotionless deletes the segments of camera that are past its
+// continuous_days and overlap no motion period, and returns the rest.
+func (j *Janitor) dropMotionless(camera string, files []segmentFile, now time.Time, removed *[]SegmentRef) []segmentFile {
+	days := j.policy.ContinuousDays[camera]
+	if days <= 0 || j.policy.MotionPeriods == nil || len(files) == 0 {
+		return files
+	}
+	cutoff := now.Add(-time.Duration(days * float64(day)))
+	if !files[0].mod.Before(cutoff) {
+		return files // nothing old enough yet
+	}
+	periods, err := j.policy.MotionPeriods(camera, files[0].start, cutoff)
+	if err != nil {
+		j.log.Error("can't read motion periods; keeping recordings without motion for now", "camera", camera, "err", err)
+		return files
+	}
+	var kept []segmentFile
+	dropped := 0
+	for _, f := range files {
+		if f.mod.Before(cutoff) && !overlaps(periods, f.start, f.mod) && j.remove(f) {
+			*removed = append(*removed, f.ref())
+			dropped++
+			continue
+		}
+		kept = append(kept, f)
+	}
+	if dropped > 0 {
+		j.log.Info("deleted recordings without motion", "camera", camera, "count", dropped, "older_than_days", days)
+	}
+	return kept
+}
+
+// overlaps reports whether any period touches [start, end], the way the
+// catalog marks a segment as having motion.
+func overlaps(periods []Period, start, end time.Time) bool {
+	for _, p := range periods {
+		if p.Start.Before(end) && !p.End.Before(start) {
+			return true
+		}
+	}
+	return false
 }
 
 func (f segmentFile) ref() SegmentRef {
