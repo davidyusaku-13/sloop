@@ -1,0 +1,267 @@
+# Feature parity: Frigate vs Sloop
+
+What Frigate has, what Sloop has built, and what's missing. Each area links
+to the Frigate code in [FUNCTIONS.md](FUNCTIONS.md), with its function count,
+so you can find what to read before porting it.
+
+Legend:
+
+- **Sloop:** ✅ done, 🟡 partial, ❌ missing, ➕ Sloop only
+- **Plan:** **Next** (the next milestones), **Later** (wanted, not soon),
+  **Skip** (out of scope, see the README's non-goals)
+
+## Summary
+
+Sloop covers the base layer: pull a camera stream, record it, show it, and
+keep it running. It has nothing yet from Frigate's core idea, which is
+spotting motion cheaply and running AI detection only where it happens.
+
+| Area | Sloop | Plan |
+|---|---|---|
+| Camera input | 🟡 | Next / Later |
+| Motion detection | ❌ | **Next** |
+| Object detection | ❌ | **Next** |
+| Object tracking, zones, masks | ❌ | Next / Later |
+| Recording | 🟡 | Next |
+| Review (alerts and detections) | ❌ | Next |
+| Snapshots and thumbnails | 🟡 | Next |
+| Live view | 🟡 | Later |
+| Web UI | 🟡 | Ongoing |
+| API | 🟡 | Ongoing |
+| Login and TLS | ❌ | Later |
+| Notifications and integrations | ❌ | Later |
+| Metrics and logs | 🟡 | Later |
+| Audio detection | ❌ | Later |
+| PTZ cameras | ❌ | Skip for now |
+| Enrichments (search, faces, plates, GenAI) | ❌ | Skip |
+| Setup, discovery, deployment | ➕ | Done |
+
+## Camera input
+
+Frigate: [frigate/camera](FUNCTIONS.md#frigatecamera) (26),
+[frigate/video](FUNCTIONS.md#frigatevideo) (21),
+`ffmpeg_presets.py` in [frigate](FUNCTIONS.md#frigate)
+
+| Feature | Frigate | Sloop | Plan |
+|---|---|---|---|
+| RTSP and HTTP inputs through ffmpeg | ✅ | ✅ | |
+| Reconnect with backoff when a stream drops | ✅ | ✅ | |
+| Restart a stream that stalls without closing | ✅ (watchdog) | ✅ | |
+| Several inputs per camera with roles (detect, record) | ✅ | ❌ (one input) | Next |
+| Hardware-accelerated decoding (Intel, NVIDIA, AMD, Pi) | ✅ | ❌ | Later |
+| ffmpeg presets per camera brand | ✅ | ❌ | Later |
+| Restream through go2rtc (RTSP, WebRTC) | ✅ | ❌ | Later |
+| Turn cameras on and off while running | ✅ | ❌ | Later |
+
+## Motion detection
+
+Frigate: [frigate/motion](FUNCTIONS.md#frigatemotion) (10)
+
+| Feature | Frigate | Sloop | Plan |
+|---|---|---|---|
+| Low-cost motion detection on a scaled-down frame | ✅ | ❌ | **Next** |
+| Tuning: threshold, contour area, contrast | ✅ | ❌ | Next |
+| Recalibrates after sudden light changes | ✅ | ❌ | Next |
+| Motion masks | ✅ | ❌ | Next |
+
+This is the smallest core module (10 functions) and the base for everything
+after it, so it's the natural first port.
+
+## Object detection
+
+Frigate: [frigate/object_detection](FUNCTIONS.md#frigateobject_detection) (24),
+[frigate/detectors](FUNCTIONS.md#frigatedetectors) (220)
+
+| Feature | Frigate | Sloop | Plan |
+|---|---|---|---|
+| Run detection only on areas with motion | ✅ | ❌ | **Next** |
+| CPU detector | ✅ (TFLite) | ❌ | **Next** (ONNX on CPU) |
+| GPU and accelerator detectors | ✅ (14 plugins: OpenVINO, TensorRT, Coral, ONNX, ROCm, Hailo, RKNN, more) | ❌ | Later (ONNX Runtime with DirectML and CUDA covers most) |
+| Pick models and label maps | ✅ | ❌ | Next |
+| Object filters (min and max size, score) | ✅ | ❌ | Next |
+| Detect stationary objects | ✅ | ❌ | Later |
+
+## Object tracking, zones, masks
+
+Frigate: [frigate/track](FUNCTIONS.md#frigatetrack) (63)
+
+| Feature | Frigate | Sloop | Plan |
+|---|---|---|---|
+| Follow an object across frames (Norfair tracker) | ✅ | ❌ | Next |
+| Zones (only alert when an object enters an area) | ✅ | ❌ | Next |
+| Object masks | ✅ | ❌ | Later |
+| Loitering time and speed estimation | ✅ | ❌ | Later |
+
+## Recording
+
+Frigate: [frigate/record](FUNCTIONS.md#frigaterecord) (66), `storage.py` in
+[frigate](FUNCTIONS.md#frigate), [frigate/db](FUNCTIONS.md#frigatedb) (12),
+[migrations](FUNCTIONS.md#migrations) (82)
+
+| Feature | Frigate | Sloop | Plan |
+|---|---|---|---|
+| Continuous recording without re-encoding | ✅ | ✅ (MP4 segments) | |
+| Record audio | ✅ | ✅ (optional) | |
+| Delete recordings after N days | ✅ (per camera) | 🟡 (one global setting) | Next (per camera) |
+| Keep only segments with motion or objects | ✅ (`mode: motion`, `active_objects`) | ❌ | **Next** |
+| Longer retention for alerts and detections | ✅ | ❌ | Next |
+| Pre-capture and post-capture around events | ✅ | ❌ | Next |
+| Delete oldest recordings when the disk is nearly full | ✅ | ❌ | **Next** (one phone fills about 8 GB an hour at 1080p) |
+| Recordings database | ✅ (SQLite) | ❌ (reads the folder) | Next |
+| Export a clip or timelapse | ✅ | ❌ | Later |
+| Substream recording with its own retention | ✅ | ❌ | Later |
+
+## Review: alerts and detections
+
+Frigate: [frigate/review](FUNCTIONS.md#frigatereview) (23),
+[frigate/events](FUNCTIONS.md#frigateevents) (25), `timeline.py` in
+[frigate](FUNCTIONS.md#frigate)
+
+| Feature | Frigate | Sloop | Plan |
+|---|---|---|---|
+| Review items: alerts vs detections | ✅ | ❌ | Next |
+| Tracked objects (events) with start, end, label | ✅ | ❌ | Next |
+| Per-object timeline | ✅ | ❌ | Later |
+| Mark reviewed | ✅ | ❌ | Later |
+
+## Snapshots and thumbnails
+
+Frigate: [frigate/output](FUNCTIONS.md#frigateoutput) (55), parts of
+[frigate/util](FUNCTIONS.md#frigateutil) (393)
+
+| Feature | Frigate | Sloop | Plan |
+|---|---|---|---|
+| Latest frame per camera | ✅ | ✅ (`/snapshot/{name}`) | |
+| Best snapshot per detected object, with box | ✅ | ❌ | Next |
+| Thumbnails and timeline previews | ✅ | ❌ | Later |
+
+## Live view
+
+Frigate: go2rtc, `web/src` live components in [web/src](FUNCTIONS.md#websrc)
+
+| Feature | Frigate | Sloop | Plan |
+|---|---|---|---|
+| Live view in the browser | ✅ (WebRTC, MSE, jsmpeg) | 🟡 (MJPEG at 5 fps) | Later (WebRTC through go2rtc) |
+| Full frame rate, low delay | ✅ | ❌ | Later |
+| Live audio and two-way talk | ✅ | ❌ | Later |
+| Birdseye (all cameras in one view) | ✅ | ❌ | Skip for now |
+
+## Web UI
+
+Frigate: [web/src](FUNCTIONS.md#websrc) (1,077 functions, React)
+
+| Feature | Frigate | Sloop | Plan |
+|---|---|---|---|
+| Live camera grid with status | ✅ | ✅ | |
+| Recordings list and playback | ✅ (timeline scrubbing) | 🟡 (a list of files) | Next (timeline) |
+| Review and Explore pages | ✅ | ❌ | Next |
+| Settings and config editor | ✅ | ❌ | Later |
+| Add Camera wizard | ✅ | ❌ (`sloop discover` instead) | Later |
+| System metrics and logs pages | ✅ | ❌ | Later |
+| Light and dark themes, phone layout | ✅ | ✅ | |
+| Install as an app (PWA) | ✅ | ❌ | Later |
+| Translations | ✅ | ❌ | Skip for now |
+
+## API
+
+Frigate: [frigate/api](FUNCTIONS.md#frigateapi) (327),
+[frigate/comms](FUNCTIONS.md#frigatecomms) (177)
+
+| Feature | Frigate | Sloop | Plan |
+|---|---|---|---|
+| REST API | ✅ (hundreds of endpoints) | 🟡 (6 endpoints) | Grows with each feature |
+| WebSocket for live updates | ✅ | ❌ | Later |
+| Frigate-compatible API | n/a | ❌ | Undecided (would let Frigate apps such as viewers work with Sloop) |
+
+## Login and TLS
+
+Frigate: `frigate/api/auth.py` in [frigate/api](FUNCTIONS.md#frigateapi)
+
+| Feature | Frigate | Sloop | Plan |
+|---|---|---|---|
+| Users, passwords, roles | ✅ | ❌ (listens on this computer only) | Later (needed before LAN or phone access) |
+| TLS | ✅ | ❌ | Later |
+| Reverse proxy auth | ✅ | ❌ | Later |
+
+## Notifications and integrations
+
+Frigate: [frigate/comms](FUNCTIONS.md#frigatecomms) (177)
+
+| Feature | Frigate | Sloop | Plan |
+|---|---|---|---|
+| MQTT | ✅ | ❌ | Later |
+| Home Assistant integration | ✅ | ❌ | Later (through MQTT) |
+| Web push notifications | ✅ | ❌ | Later |
+| HomeKit | ✅ (through go2rtc) | ❌ | Skip |
+| Frigate+ models | ✅ | ❌ | Skip (Frigate's paid service) |
+
+## Metrics and logs
+
+Frigate: [frigate/stats](FUNCTIONS.md#frigatestats) (53),
+[frigate/service_manager](FUNCTIONS.md#frigateservice_manager) (38)
+
+| Feature | Frigate | Sloop | Plan |
+|---|---|---|---|
+| Per-camera status | ✅ | 🟡 (online, restart count) | |
+| FPS, CPU, detector speed | ✅ | ❌ | Later |
+| Prometheus metrics | ✅ (`/api/metrics`) | ❌ | Later |
+| Storage use per camera | ✅ | ❌ | Next (with low-disk cleanup) |
+
+## Audio detection
+
+Frigate: audio parts of [frigate/data_processing](FUNCTIONS.md#frigatedata_processing) (222)
+
+| Feature | Frigate | Sloop | Plan |
+|---|---|---|---|
+| Detect sounds (speech, bark, glass breaking) | ✅ | ❌ | Later |
+
+## PTZ cameras
+
+Frigate: [frigate/ptz](FUNCTIONS.md#frigateptz) (49)
+
+| Feature | Frigate | Sloop | Plan |
+|---|---|---|---|
+| ONVIF pan, tilt, zoom | ✅ | ❌ | Skip for now (phones can't move) |
+| Autotracking | ✅ | ❌ | Skip for now |
+
+## Enrichments
+
+Frigate: [frigate/embeddings](FUNCTIONS.md#frigateembeddings) (87),
+[frigate/genai](FUNCTIONS.md#frigategenai) (130),
+[frigate/data_processing](FUNCTIONS.md#frigatedata_processing) (222)
+
+All of these are non-goals in the README: they need large models and a lot
+of memory, which is what Sloop avoids.
+
+| Feature | Frigate | Sloop | Plan |
+|---|---|---|---|
+| Semantic search | ✅ | ❌ | Skip |
+| Face recognition | ✅ | ❌ | Skip |
+| License plate recognition | ✅ | ❌ | Skip |
+| Bird and custom classification | ✅ | ❌ | Skip |
+| GenAI descriptions and chat | ✅ | ❌ | Skip |
+
+## Setup, discovery, deployment
+
+| Feature | Frigate | Sloop | Plan |
+|---|---|---|---|
+| Runs without Docker | ❌ (Docker or Home Assistant app) | ➕ (single binary, native on Windows) | |
+| Find cameras on the network | ❌ (wizard probes an IP you enter) | ➕ (`sloop discover` finds IP Webcam phones) | Later (ONVIF discovery for real cameras) |
+| One-command start | ❌ | ➕ (`start.ps1`) | |
+| Profiles and config overrides | ✅ | ❌ | Skip for now |
+| Memory use, one camera | Hundreds of MB to GB, plus the Docker VM on Windows | About 11 MB for Sloop, plus ffmpeg | |
+
+## Suggested order
+
+1. **Motion detection:** port `frigate/motion`, run it on the preview
+   frames, and mark segments that contain motion.
+2. **Storage safety:** delete the oldest recordings when the disk is nearly
+   full, and retain per camera.
+3. **Object detection on CPU:** ONNX model, run only where motion is.
+4. **Tracking and events:** follow objects, and save events with snapshots.
+5. **Review UI:** alerts and detections, timeline playback.
+6. **Login**, then **MQTT and notifications**.
+
+Frigate's code isn't fully mapped here. The counts come from `FUNCTIONS.md`
+(tests left out), and the feature list comes from Frigate's docs
+(`_legacy/docs/docs/configuration/`).
