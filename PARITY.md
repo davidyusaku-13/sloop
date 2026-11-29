@@ -9,6 +9,11 @@ Legend:
 - **Sloop:** ✅ done, 🟡 partial, ❌ missing, ➕ Sloop only
 - **Plan:** **Next** (the next milestones), **Later** (wanted, not soon),
   **Skip** (out of scope, see the README's non-goals)
+- **No camera:** 📴 marks work that needs no camera feed at all, real or
+  fake. [Work without a camera](#work-without-a-camera) collects them.
+
+Frigate's column comes from its code (function names from `FUNCTIONS.md`)
+or docs. Rows marked "Sloop idea" aren't in Frigate.
 
 ## Summary
 
@@ -28,13 +33,13 @@ spotting motion cheaply and running AI detection only where it happens.
 | Live view | 🟡 | Later |
 | Web UI | 🟡 | Ongoing |
 | API | 🟡 | Ongoing |
-| Login and TLS | 🟡 | Later (roles) |
+| Login and TLS | 🟡 | Later (roles, user management in the UI) |
 | Notifications and integrations | ❌ | Later |
 | Metrics and logs | 🟡 | Later |
 | Audio detection | ❌ | Later |
 | PTZ cameras | ❌ | Skip for now |
 | Enrichments (search, faces, plates, GenAI) | ❌ | Skip |
-| Setup, discovery, deployment | ➕ | Done |
+| Setup, discovery, deployment | ➕ | Later (run at startup, backup) |
 
 ## Camera input
 
@@ -108,7 +113,7 @@ Frigate: [frigate/record](FUNCTIONS.md#frigaterecord) (66), `storage.py` in
 | Pre-capture and post-capture around events | ✅ | ❌ | Next |
 | Delete oldest recordings when the disk is nearly full | ✅ | ✅ (`min_free_gb`, checked every minute) | |
 | Cap the total size of recordings | ❌ | ➕ (`max_size_gb`) | |
-| Recordings database | ✅ (SQLite) | ❌ (reads the folder) | Next |
+| Recordings database | ✅ (SQLite) | ❌ (reads the folder) | Next 📴 (testable with dummy files) |
 | Export a clip or timelapse | ✅ | ❌ | Later |
 | Substream recording with its own retention | ✅ | ❌ | Later |
 
@@ -156,12 +161,12 @@ Frigate: [web/src](FUNCTIONS.md#websrc) (1,077 functions, React)
 | Live camera grid with status | ✅ | ✅ | |
 | Recordings list and playback | ✅ (timeline scrubbing) | 🟡 (a list of files) | Next (timeline) |
 | Review and Explore pages | ✅ | ❌ | Next |
-| Settings and config editor | ✅ | ❌ | Later |
+| Settings and config editor | ✅ (`config_save`, `config_raw`) | ❌ | Later 📴 |
 | Add Camera wizard | ✅ | ❌ (`sloop discover` instead) | Later |
-| System metrics and logs pages | ✅ | ❌ | Later |
+| System metrics and logs pages | ✅ (`Logs`) | ❌ | Later 📴 |
 | Light and dark themes, phone layout | ✅ | ✅ | |
-| Install as an app (PWA) | ✅ | ❌ | Later |
-| Translations | ✅ | ❌ | Skip for now |
+| Install as an app (PWA) | ✅ | ❌ | Later 📴 |
+| Translations | ✅ (`load_i18n`) | ❌ | Skip for now (needs no camera if picked up) |
 
 ## API
 
@@ -171,8 +176,10 @@ Frigate: [frigate/api](FUNCTIONS.md#frigateapi) (327),
 | Feature | Frigate | Sloop | Plan |
 |---|---|---|---|
 | REST API | ✅ (hundreds of endpoints) | 🟡 (6 endpoints) | Grows with each feature |
-| WebSocket for live updates | ✅ | ❌ | Later |
-| Frigate-compatible API | n/a | ❌ | Undecided (would let Frigate apps such as viewers work with Sloop) |
+| WebSocket for live updates | ✅ | ❌ | Later 📴 (camera status works with cameras off) |
+| Frigate-compatible API | n/a | ❌ | Undecided 📴 (would let Frigate apps such as viewers work with Sloop) |
+| API documentation (OpenAPI) | ✅ (`docs/static/frigate-api.yaml`) | ❌ | Later 📴 |
+| Public health check | ✅ (`is_healthy`, at `/api/`) | ❌ | Later 📴 |
 
 ## Login and TLS
 
@@ -181,11 +188,14 @@ Frigate: `frigate/api/auth.py` in [frigate/api](FUNCTIONS.md#frigateapi)
 | Feature | Frigate | Sloop | Plan |
 |---|---|---|---|
 | Users and passwords | ✅ | ✅ (bcrypt, `sloop user` commands, admin created on first start) | |
-| Roles (admin, viewer) | ✅ | ❌ (every user can see everything) | Later |
+| Change your own password in the web UI | ✅ (`update_password`, `SetPasswordDialog`) | ❌ (terminal only) | Later 📴 |
+| Manage users in the web UI | ✅ (`create_user`, `delete_user`, `get_users`) | ❌ (terminal only) | Later 📴 |
+| Roles (admin, viewer) | ✅ (`require_role`, `User.get_allowed_cameras`) | ❌ (every user can see everything) | Later 📴 |
+| See and end your sessions | ❌ (not found) | ❌ (`sloop user passwd` ends all of a user's sessions) | Sloop idea, later 📴 |
 | Block repeated wrong passwords | ✅ | ✅ (5 tries per 15 minutes per address) | |
 | TLS | ✅ | ✅ (self-signed by default, or your own certificate; on when open to the network) | |
 | Redirect http:// to https:// | ❌ | ➕ (same port) | |
-| Reverse proxy auth | ✅ | ❌ | Later |
+| Reverse proxy auth | ✅ | ❌ | Later 📴 |
 
 ## Notifications and integrations
 
@@ -193,9 +203,10 @@ Frigate: [frigate/comms](FUNCTIONS.md#frigatecomms) (177)
 
 | Feature | Frigate | Sloop | Plan |
 |---|---|---|---|
-| MQTT | ✅ | ❌ | Later |
+| MQTT | ✅ (`MqttClient`) | ❌ | Later 📴 (camera status and disk space need no camera) |
 | Home Assistant integration | ✅ | ❌ | Later (through MQTT) |
-| Web push notifications | ✅ | ❌ | Later |
+| Web push notifications | ✅ (`register_notifications`) | ❌ | Later 📴 |
+| Alert when a camera goes offline | 🟡 (tracks offline state and publishes it over MQTT: `CameraWatchdog._send_roles_offline`; no notification found) | ❌ | Sloop idea, later 📴 |
 | HomeKit | ✅ (through go2rtc) | ❌ | Skip |
 | Frigate+ models | ✅ | ❌ | Skip (Frigate's paid service) |
 
@@ -208,7 +219,7 @@ Frigate: [frigate/stats](FUNCTIONS.md#frigatestats) (53),
 |---|---|---|---|
 | Per-camera status | ✅ | 🟡 (online, restart count) | |
 | FPS, CPU, detector speed | ✅ | ❌ | Later |
-| Prometheus metrics | ✅ (`/api/metrics`) | ❌ | Later |
+| Prometheus metrics | ✅ (`/api/metrics`) | ❌ | Later 📴 |
 | Storage use per camera | ✅ | ✅ (`/api/storage`, shown in the UI) | |
 
 ## Audio detection
@@ -253,7 +264,40 @@ of memory, which is what Sloop avoids.
 | Find cameras on the network | ❌ (wizard probes an IP you enter) | ➕ (`sloop discover` finds IP Webcam phones) | Later (ONVIF discovery for real cameras) |
 | One-command start | ❌ | ➕ (`start.ps1`) | |
 | Profiles and config overrides | ✅ | ❌ | Skip for now |
+| Apply config changes without a restart | 🟡 (`_config_set_in_memory`, profiles) | ❌ | Later 📴 |
+| Run at startup, restart after a crash | ❌ (relies on Docker's restart policy) | ❌ | Sloop idea, later 📴 (Windows service, systemd) |
+| Back up and restore config, users, certificate | ❌ (not found) | ❌ | Sloop idea, later 📴 |
+| Prebuilt downloads | ✅ (Docker images) | ✅ (GitHub Releases for Windows, Linux, Pi, macOS) | |
 | Memory use, one camera | Hundreds of MB to GB, plus the Docker VM on Windows | About 11 MB for Sloop, plus ffmpeg | |
+
+## Work without a camera
+
+Everything marked 📴 above, in one place. None of these need a camera feed,
+real or fake.
+
+| Task | Section | Source |
+|---|---|---|
+| Change your own password in the web UI | Login and TLS | Frigate |
+| Manage users in the web UI | Login and TLS | Frigate |
+| Roles (admin, viewer) | Login and TLS | Frigate |
+| See and end your sessions | Login and TLS | Sloop idea |
+| Reverse proxy auth | Login and TLS | Frigate |
+| Settings and config editor | Web UI | Frigate |
+| Logs page | Web UI | Frigate |
+| Install as an app (PWA) | Web UI | Frigate |
+| Translations (if no longer skipped) | Web UI | Frigate |
+| WebSocket for live updates | API | Frigate |
+| API documentation (OpenAPI) | API | Frigate |
+| Public health check | API | Frigate |
+| Frigate-compatible API (undecided) | API | Sloop idea |
+| MQTT and Home Assistant | Notifications and integrations | Frigate |
+| Web push notifications | Notifications and integrations | Frigate |
+| Alert when a camera goes offline | Notifications and integrations | Sloop idea |
+| Prometheus metrics | Metrics and logs | Frigate |
+| Recordings database | Recording | Frigate |
+| Apply config changes without a restart | Setup, discovery, deployment | Frigate (partly) |
+| Run at startup, restart after a crash | Setup, discovery, deployment | Sloop idea |
+| Back up and restore | Setup, discovery, deployment | Sloop idea |
 
 ## Suggested order
 
@@ -268,4 +312,5 @@ of memory, which is what Sloop avoids.
 
 Frigate's code isn't fully mapped here. The counts come from `FUNCTIONS.md`
 (tests left out), and the feature list comes from Frigate's docs
-(`_legacy/docs/docs/configuration/`).
+(`_legacy/docs/docs/configuration/`). "Not found" means a search of
+`FUNCTIONS.md` turned up nothing, not that Frigate certainly lacks it.
