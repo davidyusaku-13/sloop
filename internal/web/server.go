@@ -221,20 +221,26 @@ func (s *Server) liveStream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	rc := http.NewResponseController(w)
 
+	// Browsers show a part only once the next boundary arrives, so each
+	// frame is followed by its closing boundary right away rather than
+	// waiting for the next frame to bring it.
 	send := func(frame []byte) error {
-		if _, err := fmt.Fprintf(w, "--%s\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n", boundary, len(frame)); err != nil {
+		if _, err := fmt.Fprintf(w, "Content-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n", len(frame)); err != nil {
 			return err
 		}
 		// frame is shared with other viewers, so it is never appended to.
 		if _, err := w.Write(frame); err != nil {
 			return err
 		}
-		if _, err := w.Write([]byte("\r\n")); err != nil {
+		if _, err := fmt.Fprintf(w, "\r\n--%s\r\n", boundary); err != nil {
 			return err
 		}
 		return rc.Flush()
 	}
 
+	if _, err := fmt.Fprintf(w, "--%s\r\n", boundary); err != nil {
+		return
+	}
 	if frame, _ := c.Live.Latest(); frame != nil {
 		if send(frame) != nil {
 			return

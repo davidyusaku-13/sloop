@@ -149,7 +149,7 @@ Frigate: go2rtc, `web/src` live components in [web/src](FUNCTIONS.md#websrc)
 | Feature | Frigate | Sloop | Plan |
 |---|---|---|---|
 | Live view in the browser | ✅ (WebRTC, MSE, jsmpeg) | 🟡 (MJPEG at 5 fps) | Later (WebRTC through go2rtc) |
-| Full frame rate, low delay | ✅ | 🟡 | 0.4 s with Sloop Camera at 15 fps; full rate later |
+| Full frame rate, low delay | ✅ | 🟡 | 0.29 s with Sloop Camera at 15 fps; full rate later |
 | Live audio and two-way talk | ✅ | ❌ | Later |
 | Birdseye (all cameras in one view) | ✅ | ❌ | Skip for now |
 
