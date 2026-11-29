@@ -75,7 +75,9 @@ Frigate: [frigate/motion](FUNCTIONS.md#frigatemotion) (10)
 
 Unlike Frigate, Sloop ignores boxes while the detector calibrates, and seeds
 the contrast history from the first frame instead of 0-255, so a camera
-coming online doesn't report motion.
+coming online doesn't report motion. It also counts motion only from the
+second frame in a row: a lone frame, usually noise in a dim scene, neither
+starts a motion period nor keeps one from ending.
 
 ## Object detection
 

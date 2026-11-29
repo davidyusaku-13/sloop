@@ -53,11 +53,19 @@ type Watcher struct {
 	// too, when event subscribers may already have stopped.
 	OnEnd func(EndData)
 
+	// Only Run's goroutine touches these.
+	streak      int       // frames with motion in a row
+	streakStart time.Time // the first of them
+
 	mu     sync.Mutex
 	active bool
 	start  time.Time // first motion of the current period
 	last   time.Time // latest frame with motion
 }
+
+// confirmFrames is how many frames in a row must show motion before it
+// counts. Frigate counts every frame; see observe.
+const confirmFrames = 2
 
 func NewWatcher(camera string, cfg config.Motion, frames *live.Broadcaster, bus *events.Bus, log *slog.Logger) *Watcher {
 	return &Watcher{camera: camera, cfg: cfg, frames: frames, bus: bus, log: log.With("camera", camera)}
@@ -139,13 +147,26 @@ func luma(frame []byte) (gray []uint8, stride, w, h int, ok bool) {
 
 func (w *Watcher) observe(at time.Time, boxes []Box, width, height int) {
 	if len(boxes) == 0 {
+		w.streak = 0
+		w.expire(at)
+		return
+	}
+	// A single frame with motion is usually noise: sensor grain or exposure
+	// flicker in a dim scene. Anything real stays in view for several frames,
+	// so motion counts from the second frame in a row. A lone frame neither
+	// starts a period nor keeps one going.
+	w.streak++
+	if w.streak == 1 {
+		w.streakStart = at
+	}
+	if w.streak < confirmFrames {
 		w.expire(at)
 		return
 	}
 	w.mu.Lock()
 	started := !w.active
 	if started {
-		w.active, w.start = true, at
+		w.active, w.start = true, w.streakStart
 	}
 	w.last = at
 	w.mu.Unlock()

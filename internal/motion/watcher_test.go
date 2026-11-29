@@ -101,3 +101,45 @@ func waitFor(t *testing.T, sub *events.Subscription, typ string) events.Event {
 		}
 	}
 }
+
+// Lone frames with motion (noise) must neither start a period nor keep one
+// going; two in a row do.
+func TestWatcherIgnoresLoneMotionFrames(t *testing.T) {
+	bus := events.NewBus()
+	sub := bus.Subscribe(16)
+	defer sub.Close()
+	w := NewWatcher("phone", config.Motion{OffDelay: 30}, nil, bus, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	box := []Box{{10, 10, 20, 20}}
+	t0 := time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC)
+	at := func(s float64) time.Time { return t0.Add(time.Duration(s * float64(time.Second))) }
+
+	// Lone blips every few seconds.
+	for _, s := range []float64{0, 4, 14} {
+		w.observe(at(s), box, 640, 360)
+		w.observe(at(s+0.2), nil, 640, 360)
+	}
+	if active, _ := w.Active(); active {
+		t.Fatal("lone frames started a motion period")
+	}
+
+	// Two in a row start one, dated from the first of them.
+	w.observe(at(20), box, 640, 360)
+	w.observe(at(20.2), box, 640, 360)
+	if active, since := w.Active(); !active || !since.Equal(at(20)) {
+		t.Fatalf("Active() = %v, %v; want true since %v", active, since, at(20))
+	}
+
+	// Still frames, then a blip 20 s later: it doesn't extend the period,
+	// which still ends 30 s after 20.2.
+	w.observe(at(20.4), nil, 640, 360)
+	w.observe(at(40), box, 640, 360)
+	w.observe(at(40.2), nil, 640, 360)
+	w.observe(at(50.3), nil, 640, 360)
+	if active, _ := w.Active(); active {
+		t.Fatal("a lone frame kept the period going")
+	}
+	end := waitFor(t, sub, events.MotionEnd).Data.(EndData)
+	if !end.Start.Equal(at(20)) || !end.End.Equal(at(20.2)) {
+		t.Fatalf("period %v to %v, want 20 s to 20.2 s", end.Start.Sub(t0), end.End.Sub(t0))
+	}
+}

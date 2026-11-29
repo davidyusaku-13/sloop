@@ -76,7 +76,9 @@ password yet: anyone on your Wi-Fi can watch it.
 Sloop checks each camera's live preview for motion 5 times a second, with
 a port of Frigate's motion detector in plain Go. The camera card shows
 **Motion** while something moves, and recordings with motion are marked
-in the list. A motion period ends 30 seconds after the last movement.
+in the list. Motion counts once it shows in two frames in a row, so a
+flicker of noise in a dark scene doesn't. A motion period ends 30 seconds
+after the last movement.
 
 It learns the scene first, so motion starts showing about 10 seconds after
 a camera comes online, and again after a sudden change of light, which it
