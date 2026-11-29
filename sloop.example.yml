@@ -42,6 +42,7 @@ cameras:
       # Uncomment to keep this camera's recordings longer or shorter.
       # retain_days: 7
     live:
-      # The live preview in the browser. Lower values use less CPU.
-      fps: 5
+      # The live preview in the browser. 15 keeps the delay low; lower values
+      # use less CPU.
+      fps: 15
       width: 640

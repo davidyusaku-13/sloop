@@ -156,7 +156,7 @@ func (c *Config) applyDefaults() {
 			cam.Record.SegmentSeconds = 60
 		}
 		if cam.Live.FPS == 0 {
-			cam.Live.FPS = 5
+			cam.Live.FPS = 15
 		}
 		if cam.Live.Width == 0 {
 			cam.Live.Width = 640

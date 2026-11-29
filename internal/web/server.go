@@ -28,6 +28,9 @@ var accountHTML []byte
 //go:embed users.html
 var usersHTML []byte
 
+//go:embed latency.html
+var latencyHTML []byte
+
 //go:embed style.css
 var styleCSS []byte
 
@@ -59,6 +62,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /{$}", s.index)
 	mux.HandleFunc("GET /account", page(accountHTML))
 	mux.Handle("GET /users", auth.RequireAdmin(page(usersHTML)))
+	mux.HandleFunc("GET /latency", page(latencyHTML))
 	mux.HandleFunc("GET /style.css", asset("text/css; charset=utf-8", styleCSS))
 	mux.HandleFunc("GET /nav.js", asset("text/javascript; charset=utf-8", navJS))
 	mux.HandleFunc("GET /api/cameras", s.listCameras)

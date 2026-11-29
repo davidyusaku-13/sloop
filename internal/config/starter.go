@@ -52,7 +52,7 @@ cameras:
     record:
       audio: false
     live:
-      fps: 5
+      fps: 15
       width: 640
 `, name, strconv.Quote(u))
 	}

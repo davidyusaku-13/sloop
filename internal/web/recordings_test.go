@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -84,5 +85,18 @@ func TestRecordingsAPI(t *testing.T) {
 	}
 	if code, _ := get(t, srv.URL+"/api/cameras/nope/recordings"); code != http.StatusNotFound {
 		t.Errorf("unknown camera: got %d, want 404", code)
+	}
+}
+
+func TestLatencyPage(t *testing.T) {
+	srv, _ := newTestServer(t)
+	res, err := http.Get(srv.URL + "/latency")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	body, _ := io.ReadAll(res.Body)
+	if res.StatusCode != http.StatusOK || !strings.Contains(string(body), "Delay test") {
+		t.Fatalf("GET /latency = %d, want the delay test page", res.StatusCode)
 	}
 }

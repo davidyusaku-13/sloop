@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delay test - Sloop</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/nav.js"></script>
+<style>
+  .latency { max-width: 1200px; }
+  .bench { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; align-items: stretch; }
+  /* Black on white whatever the theme, so the camera reads it easily. */
+  .clock { background: #fff; color: #000; border-radius: 8px; display: grid; place-items: center; min-height: 240px;
+           font: 700 clamp(56px, 11vw, 150px)/1 Consolas, "Courier New", monospace; font-variant-numeric: tabular-nums; }
+  .feed { background: #000; border-radius: 8px; overflow: hidden; display: grid; place-items: center; min-height: 240px; }
+  .feed img { width: 100%; height: auto; display: block; }
+  .controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+  .controls label { display: grid; gap: 4px; }
+  .shots { display: grid; gap: 16px; }
+  .shot { display: grid; grid-template-columns: minmax(0, 320px) 1fr; gap: 16px; align-items: start; }
+  .shot canvas { width: 100%; height: auto; border-radius: 6px; background: #000; }
+  .shot dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; align-items: center; }
+  .shot dt { color: var(--muted); font-size: 13px; }
+  .shot dd { margin: 0; font-variant-numeric: tabular-nums; }
+  .shot .delay { font-size: 22px; font-weight: 700; }
+  .shot input { width: 9em; }
+  @media (max-width: 560px) { .shot { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <a class="brand" href="/">Sloop</a>
+  <nav id="nav" aria-label="Main" hidden>
+    <a href="/">Cameras</a>
+    <a href="/users" id="nav-users" hidden>Users</a>
+    <a href="/account">Account</a>
+    <a href="/latency">Delay test</a>
+    <span class="who" id="who"></span>
+    <form method="post" action="/logout"><button type="submit">Log out</button></form>
+  </nav>
+</header>
+<main class="page latency">
+  <h1>Delay test</h1>
+  <p class="hint">Point the camera at the clock. The live view then shows the clock as it was a moment ago, and the
+    difference is the delay. Press <b>Capture</b> to freeze both, then type the time you see in the picture.</p>
+
+  <div class="controls">
+    <label>Camera
+      <select id="cam"></select>
+    </label>
+    <button type="button" class="primary" id="capture">Capture</button>
+  </div>
+  <p class="msg error" id="error" hidden></p>
+
+  <div class="bench">
+    <div class="clock" id="clock" aria-hidden="true">00.000</div>
+    <div class="feed"><img id="live" alt="Live view of the selected camera"></div>
+  </div>
+
+  <section class="shots" id="shots" aria-label="Captures"></section>
+</main>
+<script>
+(async () => {
+  await window.sloopMe;
+  const clock = document.getElementById("clock");
+  const live = document.getElementById("live");
+  const select = document.getElementById("cam");
+  const shots = document.getElementById("shots");
+  const error = document.getElementById("error");
+
+  const show = (ms) => {
+    const d = new Date(ms);
+    return String(d.getSeconds()).padStart(2, "0") + "." + String(d.getMilliseconds()).padStart(3, "0");
+  };
+  const tick = () => { clock.textContent = show(Date.now()); requestAnimationFrame(tick); };
+  tick();
+
+  const cams = await (await fetch("/api/cameras")).json();
+  if (!cams.length) {
+    error.textContent = "No cameras are set up in sloop.yml.";
+    error.hidden = false;
+    return;
+  }
+  for (const c of cams) select.add(new Option(c.name, c.name));
+  const want = new URLSearchParams(location.search).get("camera");
+  if (want && cams.some((c) => c.name === want)) select.value = want;
+  const watch = () => { live.src = "/live/" + encodeURIComponent(select.value); };
+  select.addEventListener("change", watch);
+  watch();
+
+  document.getElementById("capture").addEventListener("click", () => {
+    const at = Date.now();
+    if (!live.naturalWidth) {
+      error.textContent = "No picture from the camera yet.";
+      error.hidden = false;
+      return;
+    }
+    error.hidden = true;
+    const canvas = document.createElement("canvas");
+    canvas.width = live.naturalWidth;
+    canvas.height = live.naturalHeight;
+    canvas.getContext("2d").drawImage(live, 0, 0);
+
+    const shot = document.createElement("article");
+    shot.className = "card shot";
+    const id = "seen-" + at;
+    shot.innerHTML = `
+      <div></div>
+      <dl>
+        <dt>Camera</dt><dd></dd>
+        <dt>Clock</dt><dd>${show(at)}</dd>
+        <dt><label for="${id}">In the picture</label></dt>
+        <dd><input id="${id}" inputmode="decimal" placeholder="e.g. ${show(at - 300)}" autocomplete="off"></dd>
+        <dt>Delay</dt><dd class="delay" aria-live="polite">-</dd>
+      </dl>`;
+    shot.firstElementChild.append(canvas);
+    shot.querySelector("dd").textContent = select.value;
+    const input = shot.querySelector("input");
+    const out = shot.querySelector(".delay");
+    input.addEventListener("input", () => {
+      const seen = parseFloat(input.value.replace(",", "."));
+      if (!(seen >= 0 && seen < 60)) { out.textContent = "-"; return; }
+      // The clock shows seconds within the minute, so wrap past :59.
+      let delay = (at % 60000) / 1000 - seen;
+      if (delay < 0) delay += 60;
+      out.textContent = delay.toFixed(2) + " s";
+    });
+    shots.prepend(shot);
+    while (shots.children.length > 5) shots.lastElementChild.remove();
+    input.focus();
+  });
+})();
+</script>
+</body>
+</html>

@@ -18,7 +18,7 @@ cameras:
 	if c.Server.Listen != "127.0.0.1:5080" || c.Storage.Path != "recordings" {
 		t.Errorf("server/storage defaults not applied: %+v %+v", c.Server, c.Storage)
 	}
-	if cam.Name != "phone" || cam.Record.SegmentSeconds != 60 || cam.Live.FPS != 5 || cam.Live.Width != 640 {
+	if cam.Name != "phone" || cam.Record.SegmentSeconds != 60 || cam.Live.FPS != 15 || cam.Live.Width != 640 {
 		t.Errorf("camera defaults not applied: %+v", cam)
 	}
 	if !cam.Record.IsEnabled() {
