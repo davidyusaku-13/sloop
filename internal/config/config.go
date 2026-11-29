@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"regexp"
 	"sort"
@@ -22,6 +23,39 @@ type Server struct {
 	// Listen is the HTTP address. The default only accepts connections from
 	// this machine.
 	Listen string `yaml:"listen"`
+	TLS    TLS    `yaml:"tls"`
+}
+
+type TLS struct {
+	// Enabled serves HTTPS. By default it's on when Sloop listens beyond this
+	// computer, and off on 127.0.0.1.
+	Enabled *bool `yaml:"enabled"`
+	// CertFile and KeyFile are your own certificate. Without them Sloop makes
+	// a self-signed one in sloop-tls/.
+	CertFile string `yaml:"cert_file"`
+	KeyFile  string `yaml:"key_file"`
+}
+
+// TLSEnabled reports whether Sloop serves HTTPS.
+func (s Server) TLSEnabled() bool {
+	if s.TLS.Enabled != nil {
+		return *s.TLS.Enabled
+	}
+	return !IsLoopback(s.Listen)
+}
+
+// IsLoopback reports whether a listen address only accepts connections from
+// this computer.
+func IsLoopback(listen string) bool {
+	host, _, err := net.SplitHostPort(listen)
+	if err != nil {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 type Auth struct {
@@ -134,6 +168,9 @@ func (c *Config) validate() error {
 	var errs []error
 	if len(c.Cameras) == 0 {
 		errs = append(errs, errors.New("no cameras configured"))
+	}
+	if (c.Server.TLS.CertFile == "") != (c.Server.TLS.KeyFile == "") {
+		errs = append(errs, errors.New("server.tls: set both cert_file and key_file, or neither"))
 	}
 	if c.Storage.RetainDays < 0 {
 		errs = append(errs, errors.New("storage.retain_days must be 0 or more"))

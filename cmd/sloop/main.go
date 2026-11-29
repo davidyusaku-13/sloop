@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 	"github.com/davidyusaku-13/sloop/internal/camera"
 	"github.com/davidyusaku-13/sloop/internal/config"
 	"github.com/davidyusaku-13/sloop/internal/record"
+	"github.com/davidyusaku-13/sloop/internal/tlsutil"
 	"github.com/davidyusaku-13/sloop/internal/web"
 )
 
@@ -94,7 +96,7 @@ func run(configPath string, log *slog.Logger) error {
 			return err
 		}
 		handler = guard.Protect(handler)
-	} else if !isLoopback(cfg.Server.Listen) {
+	} else if !config.IsLoopback(cfg.Server.Listen) {
 		log.Warn("login is turned off and Sloop is open to your network: anyone on it can watch your cameras",
 			"listen", cfg.Server.Listen)
 	}
@@ -106,9 +108,30 @@ func run(configPath string, log *slog.Logger) error {
 		// Requests share ctx, so live view streams end when Sloop stops.
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
+	ln, err := net.Listen("tcp", cfg.Server.Listen)
+	if err != nil {
+		stop()
+		wg.Wait()
+		return fmt.Errorf("listen on %s: %w", cfg.Server.Listen, err)
+	}
+	scheme := "http"
+	if cfg.Server.TLSEnabled() {
+		tlsCfg, err := setupTLS(cfg.Server.TLS, log)
+		if err != nil {
+			ln.Close()
+			stop()
+			wg.Wait()
+			return err
+		}
+		ln = tlsutil.NewListener(ln, tlsCfg)
+		scheme = "https"
+	}
 	serveErr := make(chan error, 1)
-	go func() { serveErr <- srv.ListenAndServe() }()
-	log.Info("sloop is running", "url", "http://"+cfg.Server.Listen, "cameras", len(cams))
+	go func() { serveErr <- srv.Serve(ln) }()
+	log.Info("sloop is running", "cameras", len(cams))
+	for _, u := range openURLs(scheme, cfg.Server.Listen, ln.Addr()) {
+		log.Info("open in a browser", "url", u)
+	}
 
 	select {
 	case <-ctx.Done():
@@ -148,14 +171,44 @@ func setupAuth(usersFile string, log *slog.Logger) (*auth.Auth, error) {
 	return auth.New(store, log), nil
 }
 
-func isLoopback(listen string) bool {
-	host, _, err := net.SplitHostPort(listen)
+// setupTLS loads the user's certificate, or the self-signed one in
+// sloop-tls/, creating it when needed.
+func setupTLS(c config.TLS, log *slog.Logger) (*tls.Config, error) {
+	var pair tls.Certificate
+	var err error
+	if c.CertFile != "" {
+		pair, err = tlsutil.Load(c.CertFile, c.KeyFile)
+	} else {
+		var created bool
+		pair, created, err = tlsutil.SelfSigned("sloop-tls", tlsutil.LocalHosts(), time.Now())
+		if err == nil {
+			if created {
+				log.Info("created a self-signed HTTPS certificate", "folder", "sloop-tls")
+			}
+			// Browsers warn about self-signed certificates. Comparing this with
+			// the fingerprint in the browser's certificate details confirms
+			// you're talking to this Sloop.
+			log.Info("HTTPS certificate", "sha256", tlsutil.Fingerprint(pair.Leaf))
+		}
+	}
 	if err != nil {
-		return false
+		return nil, err
 	}
-	if host == "localhost" {
-		return true
+	return &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12}, nil
+}
+
+// openURLs lists the addresses to open Sloop at. When Sloop listens on all
+// adapters, that's localhost plus each IPv4 address, such as the one a phone
+// on the same Wi-Fi uses.
+func openURLs(scheme, listen string, addr net.Addr) []string {
+	_, port, _ := net.SplitHostPort(addr.String())
+	host, _, _ := net.SplitHostPort(listen)
+	if ip := net.ParseIP(host); host != "" && (ip == nil || !ip.IsUnspecified()) {
+		return []string{scheme + "://" + net.JoinHostPort(host, port)}
 	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+	urls := []string{scheme + "://" + net.JoinHostPort("localhost", port)}
+	for _, ip := range tlsutil.LocalIPs() {
+		urls = append(urls, scheme+"://"+net.JoinHostPort(ip, port))
+	}
+	return urls
 }

@@ -67,11 +67,26 @@ Users and password hashes are stored in `sloop-users.json`. Logins last 30
 days. After 5 wrong passwords from one address in 15 minutes, that address
 is blocked for 15 minutes.
 
-To watch from your phone or another PC, set `server.listen` to
-`0.0.0.0:5080` and open `http://<this-pc-ip>:5080`. Sloop doesn't have HTTPS
-yet, so passwords cross your network unencrypted: only do this on a network
-you trust. To turn login off, set `auth.enabled: false` (only sensible when
-Sloop listens on 127.0.0.1).
+To turn login off, set `auth.enabled: false` (only sensible when Sloop
+listens on 127.0.0.1).
+
+## Watching from your phone
+
+Set `server.listen` to `0.0.0.0:5080` in `sloop.yml` and restart Sloop. It
+switches to HTTPS and prints the addresses to open, such as
+`https://192.168.1.6:5080`. Windows may ask whether to allow Sloop through
+the firewall: allow it on private networks.
+
+Sloop makes its own (self-signed) certificate in `sloop-tls/`, so the
+browser warns the first time. To check you're connected to your Sloop and
+not something else, compare the certificate's SHA-256 fingerprint in the
+browser with the one Sloop prints at startup, then continue. Sloop makes a
+new certificate (and the warning comes back once) when this computer's IP
+address changes; a fixed address for the PC in your router avoids that.
+
+With your own certificate, set `server.tls.cert_file` and
+`server.tls.key_file`. Typing `http://` instead of `https://` redirects to
+HTTPS.
 
 ## Goals
 

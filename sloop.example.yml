@@ -3,9 +3,14 @@
 server:
   # 127.0.0.1 only accepts connections from this computer. Use 0.0.0.0:5080
   # to open Sloop to other devices on your network, such as your phone.
-  # Logins are sent unencrypted (no HTTPS yet), so only do that on a network
-  # you trust.
   listen: 127.0.0.1:5080
+  tls:
+    # HTTPS is on by default when Sloop is open to your network, and off on
+    # 127.0.0.1. Without your own certificate, Sloop makes a self-signed one
+    # in sloop-tls/, so browsers warn the first time you connect.
+    # enabled: true
+    # cert_file: my-cert.pem
+    # key_file: my-key.pem
 
 auth:
   # Require a login. On first start Sloop creates the user "admin" and prints

@@ -53,6 +53,35 @@ cameras:
 	}
 }
 
+func TestTLSDefaultsFollowListenAddress(t *testing.T) {
+	for listen, want := range map[string]bool{
+		"127.0.0.1:5080": false,
+		"localhost:5080": false,
+		"[::1]:5080":     false,
+		"0.0.0.0:5080":   true,
+		":5080":          true,
+		"192.168.1.5:80": true,
+	} {
+		if got := (Server{Listen: listen}).TLSEnabled(); got != want {
+			t.Errorf("%s: TLSEnabled = %v, want %v", listen, got, want)
+		}
+	}
+	off := false
+	if (Server{Listen: "0.0.0.0:5080", TLS: TLS{Enabled: &off}}).TLSEnabled() {
+		t.Error("tls.enabled: false should win over the default")
+	}
+}
+
+func TestParseRejectsHalfTLSConfig(t *testing.T) {
+	_, err := Parse([]byte(`
+server: {tls: {cert_file: cert.pem}}
+cameras: {phone: {url: rtsp://x}}
+`))
+	if err == nil || !strings.Contains(err.Error(), "cert_file and key_file") {
+		t.Fatalf("got %v", err)
+	}
+}
+
 func TestParseRejectsBadConfig(t *testing.T) {
 	_, err := Parse([]byte(`
 cameras:
