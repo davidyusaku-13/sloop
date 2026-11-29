@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Users - Sloop</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/nav.js"></script>
+</head>
+<body>
+<header>
+  <a class="brand" href="/">Sloop</a>
+  <nav id="nav" aria-label="Main" hidden>
+    <a href="/">Cameras</a>
+    <a href="/users" id="nav-users" hidden>Users</a>
+    <a href="/account">Account</a>
+    <span class="who" id="who"></span>
+    <form method="post" action="/logout"><button type="submit">Log out</button></form>
+  </nav>
+</header>
+<main class="page">
+  <h1>Users</h1>
+  <p class="hint">Admins can do everything. Viewers watch cameras and recordings, and change their own password.</p>
+  <p class="msg" id="result" role="status" hidden></p>
+
+  <section class="card">
+    <h2>People who can log in</h2>
+    <table>
+      <thead><tr><th>Name</th><th>Role</th><th>Actions</th></tr></thead>
+      <tbody id="users"><tr><td colspan="3" class="empty">Loading...</td></tr></tbody>
+    </table>
+  </section>
+
+  <form class="card" id="add-form">
+    <h2>Add a user</h2>
+    <div class="row">
+      <label>Name
+        <input name="name" autocomplete="off" autocapitalize="none" spellcheck="false" pattern="[a-z0-9][a-z0-9_.\-]{0,31}" required>
+      </label>
+      <label>Role
+        <select name="role">
+          <option value="viewer">Viewer</option>
+          <option value="admin">Admin</option>
+        </select>
+      </label>
+    </div>
+    <span class="hint">Names use lowercase letters, digits, ".", "-" or "_".</span>
+    <label>Password
+      <input type="password" name="password" autocomplete="new-password" minlength="8" maxlength="72" required>
+      <span class="hint">At least 8 characters. Give it to the person, who can change it on their Account page.</span>
+    </label>
+    <div><button type="submit" class="primary">Add user</button></div>
+  </form>
+</main>
+<script>
+const tbody = document.getElementById("users");
+const result = document.getElementById("result");
+let me = null;
+
+function show(kind, text) {
+  result.className = "msg " + kind;
+  result.textContent = text;
+  result.hidden = false;
+  result.scrollIntoView({ block: "nearest" });
+}
+
+// run does an action, reports the outcome, and reloads the list.
+async function run(action, okText) {
+  try {
+    await action();
+    show("ok", okText);
+  } catch (err) {
+    show("error", err.message);
+  }
+  await load();
+}
+
+function row(u) {
+  const tr = document.createElement("tr");
+  const self = u.name === me.user;
+
+  const name = document.createElement("td");
+  name.textContent = u.name;
+  if (self) name.append(Object.assign(document.createElement("span"), { className: "you", textContent: "(you)" }));
+
+  const roleCell = document.createElement("td");
+  const select = document.createElement("select");
+  select.setAttribute("aria-label", `Role of ${u.name}`);
+  for (const r of ["viewer", "admin"]) {
+    select.append(new Option(r === "admin" ? "Admin" : "Viewer", r, false, r === u.role));
+  }
+  select.addEventListener("change", () => {
+    if (self && select.value !== "admin" &&
+        !confirm("You'll lose access to this page. Continue?")) {
+      select.value = u.role;
+      return;
+    }
+    run(() => sloopFetch("PUT", `/api/users/${encodeURIComponent(u.name)}/role`, { role: select.value }),
+      `${u.name} is now ${select.value === "admin" ? "an admin" : "a viewer"}.`);
+  });
+  roleCell.append(select);
+
+  const actions = document.createElement("td");
+  const box = Object.assign(document.createElement("div"), { className: "actions" });
+  if (!self) {
+    const reset = Object.assign(document.createElement("button"), { type: "button", textContent: "Reset password" });
+    reset.addEventListener("click", () => {
+      const pw = prompt(`New password for ${u.name} (at least 8 characters). They'll be signed out everywhere.`);
+      if (pw === null) return;
+      run(() => sloopFetch("PUT", `/api/users/${encodeURIComponent(u.name)}/password`, { password: pw }),
+        `Password for ${u.name} changed. Tell them the new one.`);
+    });
+    const remove = Object.assign(document.createElement("button"), { type: "button", className: "danger", textContent: "Remove" });
+    remove.addEventListener("click", () => {
+      if (!confirm(`Remove ${u.name}? They can't log in afterwards.`)) return;
+      run(() => sloopFetch("DELETE", `/api/users/${encodeURIComponent(u.name)}`), `${u.name} was removed.`);
+    });
+    box.append(reset, remove);
+  } else {
+    box.append(Object.assign(document.createElement("a"), { href: "/account", textContent: "Change your password" }));
+  }
+  actions.append(box);
+
+  tr.append(name, roleCell, actions);
+  return tr;
+}
+
+async function load() {
+  try {
+    const users = await (await sloopFetch("GET", "/api/users")).json();
+    tbody.replaceChildren(...users.map(row));
+  } catch (err) {
+    // A demoted admin lands here: the API answers 403.
+    tbody.replaceChildren();
+    show("error", err.message);
+  }
+}
+
+document.getElementById("add-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const form = e.target;
+  const data = Object.fromEntries(new FormData(form));
+  run(async () => {
+    await sloopFetch("POST", "/api/users", data);
+    form.reset();
+  }, `${data.name} was added as ${data.role === "admin" ? "an admin" : "a viewer"}.`);
+});
+
+sloopMe.then((m) => {
+  me = m;
+  if (!me.login) {
+    for (const el of document.querySelectorAll("main .card, main .hint")) el.hidden = true;
+    show("error", "Login is turned off in sloop.yml, so there are no users to manage.");
+    return;
+  }
+  load();
+});
+</script>
+</body>
+</html>

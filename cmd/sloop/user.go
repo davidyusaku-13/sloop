@@ -18,10 +18,12 @@ import (
 const userUsage = `Usage: sloop user [-config sloop.yml] <command> [name]
 
 Commands:
-  list            show all users
-  add <name>      create a user (asks for a password)
-  passwd <name>   change a password and sign that user out everywhere
-  remove <name>   delete a user
+  list                       show all users and their roles
+  add <name> [-role viewer]  create a user (asks for a password); the role is
+                             viewer (watch only) unless you give -role admin
+  role <name> <role>         change a user's role: admin or viewer
+  passwd <name>              change a password and sign that user out everywhere
+  remove <name>              delete a user
 
 When stdin isn't a terminal, the password is read from its first line.
 A running Sloop picks up changes within a few seconds.
@@ -43,11 +45,15 @@ func runUser(args []string) int {
 
 	switch {
 	case cmd == "list" && fs.NArg() == 1:
-		for _, n := range store.Names() {
-			fmt.Println(n)
+		for _, u := range store.Users() {
+			fmt.Printf("%-32s %s\n", u.Name, u.Role)
 		}
 		return 0
-	case cmd == "add" && fs.NArg() == 2:
+	case cmd == "add" && fs.NArg() >= 2:
+		role, err := roleFlag(fs.Args()[2:])
+		if err != nil {
+			return fail(err)
+		}
 		if err := auth.ValidateName(name); err != nil {
 			return fail(err)
 		}
@@ -55,10 +61,16 @@ func runUser(args []string) int {
 		if err != nil {
 			return fail(err)
 		}
-		if err := store.Add(name, password); err != nil {
+		if err := store.Add(name, password, role); err != nil {
 			return fail(err)
 		}
-		fmt.Fprintf(os.Stderr, "Created user %s\n", name)
+		fmt.Fprintf(os.Stderr, "Created %s %s\n", role, name)
+		return 0
+	case cmd == "role" && fs.NArg() == 3:
+		if err := store.SetRole(name, fs.Arg(2)); err != nil {
+			return fail(err)
+		}
+		fmt.Fprintf(os.Stderr, "%s is now %s\n", name, fs.Arg(2))
 		return 0
 	case cmd == "passwd" && fs.NArg() == 2:
 		if !slices.Contains(store.Names(), name) {
@@ -85,6 +97,19 @@ func runUser(args []string) int {
 	}
 	fs.Usage()
 	return 2
+}
+
+// roleFlag parses the flags after "add <name>".
+func roleFlag(args []string) (string, error) {
+	fs := flag.NewFlagSet("add", flag.ContinueOnError)
+	role := fs.String("role", auth.RoleViewer, "admin or viewer")
+	if err := fs.Parse(args); err != nil {
+		return "", err
+	}
+	if fs.NArg() > 0 {
+		return "", fmt.Errorf("unexpected %q", fs.Arg(0))
+	}
+	return *role, auth.ValidateRole(*role)
 }
 
 // usersFile returns the users file named in the config, or the default when

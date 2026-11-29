@@ -8,6 +8,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
+	"github.com/davidyusaku-13/sloop/internal/auth"
 	"github.com/davidyusaku-13/sloop/internal/events"
 )
 
@@ -21,8 +22,8 @@ const (
 	wsWriteTimeout = 10 * time.Second
 )
 
-// wsEvents are the event types sent to browsers. Login events stay
-// internal until there are roles to decide who may see them.
+// wsEvents are the event types sent to every logged-in browser. Login
+// events go to admins only (see adminEvents).
 var wsEvents = map[string]bool{
 	events.CameraOnline:     true,
 	events.CameraOffline:    true,
@@ -31,6 +32,11 @@ var wsEvents = map[string]bool{
 	events.StorageLow:       true,
 	events.StorageOK:        true,
 	events.StorageDeleted:   true,
+}
+
+var adminEvents = map[string]bool{
+	events.Login:       true,
+	events.LoginFailed: true,
 }
 
 // snapshotType is the first message on every connection: the full current
@@ -46,6 +52,7 @@ type snapshotData struct {
 // whose Origin doesn't match the host, so other websites can't open a
 // socket with the user's login cookie.
 func (s *Server) websocket(w http.ResponseWriter, r *http.Request) {
+	user, isAdmin := auth.UserFrom(r.Context()), auth.RoleFrom(r.Context()) == auth.RoleAdmin
 	conn, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return // Accept has already answered the request
@@ -90,7 +97,16 @@ func (s *Server) websocket(w http.ResponseWriter, r *http.Request) {
 				}
 				return
 			}
-			if !wsEvents[e.Type] {
+			if e.Type == events.UserChanged {
+				// This user's role or password changed, or they were removed:
+				// make the page reconnect, which checks the login again.
+				if d, ok := e.Data.(auth.UserChangedData); ok && user != "" && d.User == user {
+					conn.Close(websocket.StatusPolicyViolation, "your account changed, reconnect")
+					return
+				}
+				continue
+			}
+			if !wsEvents[e.Type] && !(isAdmin && adminEvents[e.Type]) {
 				continue
 			}
 			if write(ctx, conn, e) != nil {

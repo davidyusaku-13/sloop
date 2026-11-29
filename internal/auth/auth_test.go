@@ -22,7 +22,7 @@ func newStore(t *testing.T) (*Store, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Add("admin", "correct horse"); err != nil {
+	if err := s.Add("admin", "correct horse", RoleAdmin); err != nil {
 		t.Fatal(err)
 	}
 	return s, path
@@ -43,13 +43,13 @@ func TestStorePersistsAndChecksPasswords(t *testing.T) {
 	if _, err := again.Check("nobody", "correct horse"); err != ErrBadPassword {
 		t.Errorf("unknown user: got %v", err)
 	}
-	if err := s.Add("admin", "another one"); err != ErrUserExists {
+	if err := s.Add("admin", "another one", RoleAdmin); err != ErrUserExists {
 		t.Errorf("duplicate add: got %v", err)
 	}
-	if err := s.Add("Bad Name", "password1"); err == nil {
+	if err := s.Add("Bad Name", "password1", RoleViewer); err == nil {
 		t.Error("invalid user name accepted")
 	}
-	if err := s.Add("bob", "short"); err == nil {
+	if err := s.Add("bob", "short", RoleViewer); err == nil {
 		t.Error("short password accepted")
 	}
 	raw, _ := os.ReadFile(path)
@@ -94,7 +94,7 @@ func TestReloadIfChangedSeesOtherProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(20 * time.Millisecond) // make sure the modification time moves
-	if err := other.Add("bob", "password1"); err != nil {
+	if err := other.Add("bob", "password1", RoleViewer); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.ReloadIfChanged(); err != nil {

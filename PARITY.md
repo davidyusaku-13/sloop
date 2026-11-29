@@ -33,7 +33,7 @@ spotting motion cheaply and running AI detection only where it happens.
 | Live view | 🟡 | Later |
 | Web UI | 🟡 | Ongoing |
 | API | 🟡 | Ongoing |
-| Login and TLS | 🟡 | Later (roles, user management in the UI) |
+| Login and TLS | 🟡 | Later (reverse proxy auth) |
 | Notifications and integrations | ❌ | Later |
 | Metrics and logs | 🟡 | Later |
 | Audio detection | ❌ | Later |
@@ -189,9 +189,10 @@ Frigate: `frigate/api/auth.py` in [frigate/api](FUNCTIONS.md#frigateapi)
 | Feature | Frigate | Sloop | Plan |
 |---|---|---|---|
 | Users and passwords | ✅ | ✅ (bcrypt, `sloop user` commands, admin created on first start) | |
-| Change your own password in the web UI | ✅ (`update_password`, `SetPasswordDialog`) | ❌ (terminal only) | Later 📴 |
-| Manage users in the web UI | ✅ (`create_user`, `delete_user`, `get_users`) | ❌ (terminal only) | Later 📴 |
-| Roles (admin, viewer) | ✅ (`require_role`, `User.get_allowed_cameras`) | ❌ (every user can see everything) | Later 📴 |
+| Change your own password in the web UI | ✅ (`update_password`, `SetPasswordDialog`) | ✅ (Account page; keeps this session, signs out the others) | |
+| Manage users in the web UI | ✅ (`create_user`, `delete_user`, `get_users`) | ✅ (Users page, admins only) | |
+| Roles (admin, viewer) | ✅ (`require_role`) | ✅ (admin and viewer; always at least one admin) | |
+| Limit a viewer to some cameras | ✅ (`User.get_allowed_cameras`) | ❌ | Later 📴 |
 | See and end your sessions | ❌ (not found) | ❌ (`sloop user passwd` ends all of a user's sessions) | Sloop idea, later 📴 |
 | Block repeated wrong passwords | ✅ | ✅ (5 tries per 15 minutes per address) | |
 | TLS | ✅ | ✅ (self-signed by default, or your own certificate; on when open to the network) | |
@@ -278,9 +279,7 @@ real or fake.
 
 | Task | Section | Source |
 |---|---|---|
-| Change your own password in the web UI | Login and TLS | Frigate |
-| Manage users in the web UI | Login and TLS | Frigate |
-| Roles (admin, viewer) | Login and TLS | Frigate |
+| Limit a viewer to some cameras | Login and TLS | Frigate |
 | See and end your sessions | Login and TLS | Sloop idea |
 | Reverse proxy auth | Login and TLS | Frigate |
 | Settings and config editor | Web UI | Frigate |

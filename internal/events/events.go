@@ -21,6 +21,9 @@ const (
 
 	Login       = "auth.login"
 	LoginFailed = "auth.login_failed"
+	// UserChanged means a user's role or password changed, or the user was
+	// removed. Open connections of that user should start over.
+	UserChanged = "auth.user_changed"
 )
 
 type Event struct {

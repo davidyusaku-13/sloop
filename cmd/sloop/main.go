@@ -96,7 +96,9 @@ func run(configPath string, log *slog.Logger) error {
 	}
 	wg.Go(func() { janitor.Run(ctx, time.Minute) })
 
-	handler := web.New(cams, janitor, bus, log).Handler()
+	webServer := web.New(cams, janitor, bus, log)
+	webServer.SetLoginEnabled(cfg.Auth.IsEnabled())
+	handler := webServer.Handler()
 	if cfg.Auth.IsEnabled() {
 		guard, err := setupAuth(cfg.Auth.UsersFile, log, bus)
 		if err != nil {
@@ -169,7 +171,7 @@ func setupAuth(usersFile string, log *slog.Logger, bus *events.Bus) (*auth.Auth,
 	}
 	if store.Len() == 0 {
 		password := auth.GeneratePassword()
-		if err := store.Add("admin", password); err != nil {
+		if err := store.Add("admin", password, auth.RoleAdmin); err != nil {
 			return nil, fmt.Errorf("create admin user: %w", err)
 		}
 		// Printed straight to the terminal instead of the log, so the password

@@ -28,10 +28,41 @@ var loginPage = template.Must(template.New("login").Parse(loginHTML))
 
 type ctxKey struct{}
 
-// UserFrom returns the logged-in user of a request handled by Auth.Protect.
+type identity struct {
+	name, role string
+}
+
+// UserFrom returns the logged-in user of a request handled by Auth.Protect,
+// or "" when login is turned off.
 func UserFrom(ctx context.Context) string {
-	name, _ := ctx.Value(ctxKey{}).(string)
-	return name
+	id, _ := ctx.Value(ctxKey{}).(identity)
+	return id.name
+}
+
+// RoleFrom returns the logged-in user's role. Without a login (login turned
+// off) everyone can do everything, so it returns RoleAdmin.
+func RoleFrom(ctx context.Context) string {
+	if id, ok := ctx.Value(ctxKey{}).(identity); ok {
+		return id.role
+	}
+	return RoleAdmin
+}
+
+// WithIdentity returns ctx as if name had logged in with role. Protect does
+// this for real requests; tests of other packages use it directly.
+func WithIdentity(ctx context.Context, name, role string) context.Context {
+	return context.WithValue(ctx, ctxKey{}, identity{name: name, role: role})
+}
+
+// RequireAdmin answers 403 unless the request's user is an admin.
+func RequireAdmin(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if RoleFrom(r.Context()) != RoleAdmin {
+			http.Error(w, "only admins can do this", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // Auth serves the login page and guards every other route.
@@ -44,6 +75,8 @@ type Auth struct {
 
 	reloadMu   sync.Mutex
 	lastReload time.Time
+
+	api http.Handler
 }
 
 // LoginData is the Data of auth.login and auth.login_failed events.
@@ -54,11 +87,19 @@ type LoginData struct {
 
 // New creates the login guard. bus may be nil.
 func New(store *Store, log *slog.Logger, bus *events.Bus) *Auth {
-	return &Auth{store: store, limiter: newLimiter(), log: log, bus: bus, now: time.Now}
+	a := &Auth{store: store, limiter: newLimiter(), log: log, bus: bus, now: time.Now}
+	a.api = a.apiHandler()
+	return a
 }
 
 // Protect serves /login and /logout itself and passes every other request
-// to next only when it carries a valid session.
+// to next only when it carries a valid session. It also serves the users
+// API (/api/users, /api/me/password).
+//
+// Requests that change something must come from Sloop's own pages: when the
+// browser sends an Origin header, it has to match this server. Together with
+// the SameSite session cookie, this stops other websites from acting with
+// the user's login.
 func (a *Auth) Protect(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -72,7 +113,21 @@ func (a *Auth) Protect(next http.Handler) http.Handler {
 		a.reloadUsers()
 		if c, err := r.Cookie(cookieName); err == nil {
 			if name, ok := a.store.verifyToken(c.Value, a.now()); ok {
-				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, name)))
+				role, ok := a.store.Role(name)
+				if !ok {
+					http.Error(w, "login required", http.StatusUnauthorized)
+					return
+				}
+				if !safeMethod(r.Method) && !sameOrigin(r) {
+					http.Error(w, "request from another site refused", http.StatusForbidden)
+					return
+				}
+				r = r.WithContext(WithIdentity(r.Context(), name, role))
+				if isAPIPath(r.URL.Path) {
+					a.api.ServeHTTP(w, r)
+					return
+				}
+				next.ServeHTTP(w, r)
 				return
 			}
 		}
@@ -139,16 +194,37 @@ func (a *Auth) submitLogin(w http.ResponseWriter, r *http.Request) {
 	a.limiter.succeed(ip)
 	a.log.Info("login", "user", view.User, "ip", ip)
 	a.bus.Publish(events.Event{Type: events.Login, Data: LoginData{User: view.User, IP: ip}})
+	a.setSession(w, r, view.User, version)
+	http.Redirect(w, r, view.Next, http.StatusSeeOther)
+}
+
+func (a *Auth) setSession(w http.ResponseWriter, r *http.Request, name string, version int) {
+	now := a.now()
 	http.SetCookie(w, &http.Cookie{
 		Name:     cookieName,
-		Value:    a.store.newToken(view.User, version, now),
+		Value:    a.store.newToken(name, version, now),
 		Path:     "/",
 		Expires:  now.Add(SessionLength),
 		HttpOnly: true,
 		Secure:   r.TLS != nil,
 		SameSite: http.SameSiteLaxMode,
 	})
-	http.Redirect(w, r, view.Next, http.StatusSeeOther)
+}
+
+func safeMethod(m string) bool {
+	return m == http.MethodGet || m == http.MethodHead || m == http.MethodOptions
+}
+
+// sameOrigin reports whether a request's Origin header, if any, names this
+// server. Browsers send Origin on every cross-site request that changes
+// something; curl and scripts usually send none.
+func sameOrigin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	return err == nil && u.Host == r.Host
 }
 
 func (a *Auth) logout(w http.ResponseWriter, r *http.Request) {

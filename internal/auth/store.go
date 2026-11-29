@@ -20,19 +20,51 @@ import (
 // MinPasswordLength is the shortest password Sloop accepts.
 const MinPasswordLength = 8
 
+// Roles. An admin can do everything; a viewer watches cameras and
+// recordings and changes their own password.
+const (
+	RoleAdmin  = "admin"
+	RoleViewer = "viewer"
+)
+
 var (
 	ErrUserExists   = errors.New("user already exists")
 	ErrUserNotFound = errors.New("user not found")
 	ErrBadPassword  = errors.New("wrong username or password")
+	ErrLastAdmin    = errors.New("Sloop needs at least one admin: make another user an admin first")
 	userName        = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,31}$`)
 )
 
 type User struct {
 	// PasswordHash is a bcrypt hash.
 	PasswordHash string `json:"password_hash"`
+	// Role is RoleAdmin or RoleViewer. Users saved before roles existed
+	// have none and count as admins, since every user could do everything then.
+	Role string `json:"role,omitempty"`
 	// Version changes with every password change, which ends older sessions.
 	Version int       `json:"version"`
 	Created time.Time `json:"created"`
+}
+
+func (u *User) role() string {
+	if u.Role == "" {
+		return RoleAdmin
+	}
+	return u.Role
+}
+
+// UserInfo is what the users list shows: no password hash.
+type UserInfo struct {
+	Name    string    `json:"name"`
+	Role    string    `json:"role"`
+	Created time.Time `json:"created"`
+}
+
+func ValidateRole(role string) error {
+	if role != RoleAdmin && role != RoleViewer {
+		return fmt.Errorf("role must be %q or %q", RoleAdmin, RoleViewer)
+	}
+	return nil
 }
 
 type fileData struct {
@@ -151,11 +183,14 @@ func hash(password string) (string, error) {
 	return string(h), err
 }
 
-func (s *Store) Add(name, password string) error {
+func (s *Store) Add(name, password, role string) error {
 	if err := ValidateName(name); err != nil {
 		return err
 	}
 	if err := ValidatePassword(password); err != nil {
+		return err
+	}
+	if err := ValidateRole(role); err != nil {
 		return err
 	}
 	h, err := hash(password)
@@ -164,11 +199,69 @@ func (s *Store) Add(name, password string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.refreshLocked(); err != nil {
+		return err
+	}
 	if _, ok := s.data.Users[name]; ok {
 		return ErrUserExists
 	}
-	s.data.Users[name] = &User{PasswordHash: h, Version: 1, Created: time.Now().UTC()}
+	s.data.Users[name] = &User{PasswordHash: h, Role: role, Version: 1, Created: time.Now().UTC()}
 	return s.save()
+}
+
+// Users returns every user, sorted by name.
+func (s *Store) Users() []UserInfo {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]UserInfo, 0, len(s.data.Users))
+	for name, u := range s.data.Users {
+		out = append(out, UserInfo{Name: name, Role: u.role(), Created: u.Created})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// Role returns a user's role, or false if the user doesn't exist.
+func (s *Store) Role(name string) (string, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	u, ok := s.data.Users[name]
+	if !ok {
+		return "", false
+	}
+	return u.role(), true
+}
+
+// SetRole changes a user's role. It refuses to demote the last admin.
+func (s *Store) SetRole(name, role string) error {
+	if err := ValidateRole(role); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.refreshLocked(); err != nil {
+		return err
+	}
+	u, ok := s.data.Users[name]
+	if !ok {
+		return ErrUserNotFound
+	}
+	if u.role() == RoleAdmin && role != RoleAdmin && s.admins() == 1 {
+		return ErrLastAdmin
+	}
+	u.Role = role
+	return s.save()
+}
+
+// admins counts admins. The caller holds s.mu.
+func (s *Store) admins() int {
+	n := 0
+	for _, u := range s.data.Users {
+		if u.role() == RoleAdmin {
+			n++
+		}
+	}
+	return n
 }
 
 // SetPassword changes a password and signs the user out everywhere.
@@ -182,6 +275,9 @@ func (s *Store) SetPassword(name, password string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.refreshLocked(); err != nil {
+		return err
+	}
 	u, ok := s.data.Users[name]
 	if !ok {
 		return ErrUserNotFound
@@ -191,11 +287,20 @@ func (s *Store) SetPassword(name, password string) error {
 	return s.save()
 }
 
+// Remove deletes a user. It refuses to remove the last admin while other
+// users remain, so there's always someone who can manage users.
 func (s *Store) Remove(name string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.data.Users[name]; !ok {
+	if err := s.refreshLocked(); err != nil {
+		return err
+	}
+	u, ok := s.data.Users[name]
+	if !ok {
 		return ErrUserNotFound
+	}
+	if u.role() == RoleAdmin && s.admins() == 1 && len(s.data.Users) > 1 {
+		return ErrLastAdmin
 	}
 	delete(s.data.Users, name)
 	return s.save()
@@ -240,19 +345,24 @@ func (s *Store) version(name string) (int, bool) {
 // ReloadIfChanged reads the file again if it changed on disk, which picks
 // up changes made by "sloop user" while the server runs.
 func (s *Store) ReloadIfChanged() error {
-	s.mu.RLock()
-	unchanged := fileModTime(s.path).Equal(s.modTime)
-	s.mu.RUnlock()
-	if unchanged {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.refreshLocked()
+}
+
+// refreshLocked re-reads the file if another process (such as "sloop user")
+// changed it since this store last read or wrote it. Every change calls it
+// first, so saving never overwrites someone else's newer edit with a stale
+// copy. The caller holds s.mu for writing.
+func (s *Store) refreshLocked() error {
+	if fileModTime(s.path).Equal(s.modTime) {
 		return nil
 	}
 	fresh, err := Open(s.path)
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
 	s.data, s.modTime = fresh.data, fresh.modTime
-	s.mu.Unlock()
 	return nil
 }
 

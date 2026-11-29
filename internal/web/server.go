@@ -19,12 +19,26 @@ import (
 //go:embed index.html
 var indexHTML []byte
 
+//go:embed account.html
+var accountHTML []byte
+
+//go:embed users.html
+var usersHTML []byte
+
+//go:embed style.css
+var styleCSS []byte
+
+//go:embed nav.js
+var navJS []byte
+
 type Server struct {
-	bus     *events.Bus
-	janitor *record.Janitor
-	cameras map[string]*camera.Camera
-	order   []string
-	log     *slog.Logger
+	// loginEnabled is false when auth.enabled is off in the config.
+	loginEnabled bool
+	bus          *events.Bus
+	janitor      *record.Janitor
+	cameras      map[string]*camera.Camera
+	order        []string
+	log          *slog.Logger
 }
 
 func New(cams []*camera.Camera, janitor *record.Janitor, bus *events.Bus, log *slog.Logger) *Server {
@@ -39,6 +53,10 @@ func New(cams []*camera.Camera, janitor *record.Janitor, bus *events.Bus, log *s
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.index)
+	mux.HandleFunc("GET /account", page(accountHTML))
+	mux.Handle("GET /users", auth.RequireAdmin(page(usersHTML)))
+	mux.HandleFunc("GET /style.css", asset("text/css; charset=utf-8", styleCSS))
+	mux.HandleFunc("GET /nav.js", asset("text/javascript; charset=utf-8", navJS))
 	mux.HandleFunc("GET /api/cameras", s.listCameras)
 	mux.HandleFunc("GET /api/cameras/{name}/recordings", s.listRecordings)
 	mux.HandleFunc("GET /api/storage", s.storage)
@@ -104,7 +122,12 @@ func (s *Server) listRecordings(w http.ResponseWriter, r *http.Request) {
 
 // me returns the logged-in user; the name is empty when login is turned off.
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, map[string]string{"user": auth.UserFrom(r.Context())})
+	writeJSON(w, map[string]any{
+		"user": auth.UserFrom(r.Context()),
+		"role": auth.RoleFrom(r.Context()),
+		// Without a users file (login turned off) there's nothing to manage.
+		"login": s.loginEnabled,
+	})
 }
 
 func (s *Server) storage(w http.ResponseWriter, _ *http.Request) {
@@ -189,3 +212,21 @@ func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(v)
 }
+
+func page(html []byte) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write(html)
+	}
+}
+
+func asset(contentType string, body []byte) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", contentType)
+		w.Write(body)
+	}
+}
+
+// SetLoginEnabled tells the server whether login is on, which the pages use
+// to show or hide account features.
+func (s *Server) SetLoginEnabled(on bool) { s.loginEnabled = on }

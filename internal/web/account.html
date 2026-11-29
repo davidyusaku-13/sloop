@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Account - Sloop</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/nav.js"></script>
+</head>
+<body>
+<header>
+  <a class="brand" href="/">Sloop</a>
+  <nav id="nav" aria-label="Main" hidden>
+    <a href="/">Cameras</a>
+    <a href="/users" id="nav-users" hidden>Users</a>
+    <a href="/account">Account</a>
+    <span class="who" id="who"></span>
+    <form method="post" action="/logout"><button type="submit">Log out</button></form>
+  </nav>
+</header>
+<main class="page">
+  <h1>Account</h1>
+  <p class="msg" id="off" hidden>Login is turned off in sloop.yml, so there's no account to manage.</p>
+
+  <form class="card" id="password-form" hidden>
+    <h2>Change your password</h2>
+    <p class="hint">Your other browsers and devices are signed out. This one stays logged in.</p>
+    <label>Current password
+      <input type="password" name="current" autocomplete="current-password" required>
+    </label>
+    <label>New password
+      <input type="password" name="new" autocomplete="new-password" minlength="8" maxlength="72" required>
+      <span class="hint">At least 8 characters.</span>
+    </label>
+    <label>Repeat the new password
+      <input type="password" name="repeat" autocomplete="new-password" required>
+    </label>
+    <p class="msg" id="result" role="status" hidden></p>
+    <div><button type="submit" class="primary">Change password</button></div>
+  </form>
+</main>
+<script>
+const form = document.getElementById("password-form");
+const result = document.getElementById("result");
+
+function show(kind, text) {
+  result.className = "msg " + kind;
+  result.textContent = text;
+  result.hidden = false;
+}
+
+sloopMe.then((me) => {
+  if (me.login) form.hidden = false;
+  else document.getElementById("off").hidden = false;
+});
+
+form.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const data = new FormData(form);
+  if (data.get("new") !== data.get("repeat")) {
+    show("error", "The new passwords don't match.");
+    return;
+  }
+  const button = form.querySelector("button");
+  button.disabled = true;
+  try {
+    await sloopFetch("POST", "/api/me/password", { current: data.get("current"), new: data.get("new") });
+    form.reset();
+    show("ok", "Password changed. Your other devices were signed out.");
+  } catch (err) {
+    show("error", err.message);
+  } finally {
+    button.disabled = false;
+  }
+});
+</script>
+</body>
+</html>

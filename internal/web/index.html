@@ -4,48 +4,25 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sloop</title>
-<style>
-  :root { color-scheme: light dark; --bg: #f6f7f8; --card: #fff; --fg: #1b1f24; --muted: #5b6470; --line: #d9dde2; --ok: #1a7f37; --bad: #b42318; --warn-bg: #fdecea; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #111418; --card: #1a1f25; --fg: #e8eaed; --muted: #a1a9b3; --line: #2c333b; --ok: #4ac26b; --bad: #f97066; --warn-bg: #3a1d1b; } }
-  * { box-sizing: border-box; }
-  body { margin: 0; font: 15px/1.5 system-ui, sans-serif; background: var(--bg); color: var(--fg); }
-  header { padding: 16px 20px; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; }
-  #disk { font-size: 13px; color: var(--muted); }
-  .right { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
-  #account { display: flex; align-items: baseline; gap: 8px; font-size: 13px; color: var(--muted); }
-  #account[hidden] { display: none; }
-  #account button { font: inherit; color: var(--fg); background: none; border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; min-height: 32px; cursor: pointer; }
-  #account button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
-  #warn { margin: 20px 20px 0; padding: 12px 14px; border-radius: 8px; border: 1px solid var(--bad); background: var(--warn-bg); }
-  #warn[hidden] { display: none; }
-  .usage { margin-left: 6px; }
-  h1 { margin: 0; font-size: 18px; }
-  main { padding: 20px; display: grid; gap: 20px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); }
-  .cam { background: var(--card); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-  .cam img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #000; }
-  .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; }
-  .name { font-weight: 600; }
-  .status { font-size: 13px; color: var(--muted); }
-  .status.online { color: var(--ok); }
-  .status.offline { color: var(--bad); }
-  details { border-top: 1px solid var(--line); padding: 10px 14px; }
-  summary { cursor: pointer; color: var(--muted); }
-  summary:focus-visible, a:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
-  ul { margin: 8px 0 0; padding: 0; list-style: none; max-height: 220px; overflow-y: auto; }
-  li a { display: block; padding: 6px 0; color: inherit; }
-  .empty { color: var(--muted); }
-</style>
+<link rel="stylesheet" href="/style.css">
+<script src="/nav.js"></script>
 </head>
 <body>
 <header>
-  <h1>Sloop</h1>
-  <div class="right">
+  <a class="brand" href="/">Sloop</a>
+  <div class="header-right">
     <span id="disk" aria-live="polite"></span>
-    <form id="account" method="post" action="/logout" hidden><span id="user"></span><button type="submit">Log out</button></form>
+    <nav id="nav" aria-label="Main" hidden>
+      <a href="/">Cameras</a>
+      <a href="/users" id="nav-users" hidden>Users</a>
+      <a href="/account">Account</a>
+      <span class="who" id="who"></span>
+      <form method="post" action="/logout"><button type="submit">Log out</button></form>
+    </nav>
   </div>
 </header>
 <div id="warn" role="alert" hidden></div>
-<main id="cams"><p class="empty">Loading cameras...</p></main>
+<main id="cams" class="grid"><p class="empty">Loading cameras...</p></main>
 <script>
 const root = document.getElementById("cams");
 
@@ -201,14 +178,6 @@ setInterval(() => {
   for (const [name, cam] of cams) if (!cam.online && cam.retryAt) showStatus(name);
 }, 1000);
 
-async function loadUser() {
-  const { user } = await (await fetch("/api/me")).json();
-  if (!user) return; // login is turned off
-  document.getElementById("user").textContent = user;
-  document.getElementById("account").hidden = false;
-}
-
-loadUser();
 connect();
 </script>
 </body>

@@ -63,15 +63,31 @@ resolution in IP Webcam makes recordings last much longer.
 
 ## Login
 
-The web page and API need a login. Manage users from a terminal in the Sloop
-folder; a running Sloop picks up changes within a few seconds:
+The web page and API need a login. There are two roles:
+
+- **admin:** everything, including the **Users** page, where admins add and
+  remove users, change roles, and reset passwords.
+- **viewer:** watches cameras and recordings, and changes their own password
+  on the **Account** page.
+
+Sloop always keeps at least one admin, and nobody can remove themselves.
+Changes apply right away: a demoted or removed user loses access on their
+next click.
+
+You can also manage users from a terminal in the Sloop folder; a running
+Sloop picks up changes within a few seconds:
 
 ```powershell
-.\sloop.exe user list
-.\sloop.exe user add <name>      # asks for a password, at least 8 characters
-.\sloop.exe user passwd <name>   # also signs that user out everywhere
+.\sloop.exe user list                     # names and roles
+.\sloop.exe user add <name>               # a viewer; asks for a password
+.\sloop.exe user add <name> -role admin
+.\sloop.exe user role <name> viewer       # or admin
+.\sloop.exe user passwd <name>            # also signs that user out everywhere
 .\sloop.exe user remove <name>
 ```
+
+If you lock yourself out, `user add <name> -role admin` on the computer
+running Sloop always works.
 
 Users and password hashes are stored in `sloop-users.json`. Logins last 30
 days. After 5 wrong passwords from one address in 15 minutes, that address

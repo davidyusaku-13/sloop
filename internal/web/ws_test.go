@@ -13,6 +13,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/davidyusaku-13/sloop/internal/auth"
 	"github.com/davidyusaku-13/sloop/internal/camera"
 	"github.com/davidyusaku-13/sloop/internal/config"
 	"github.com/davidyusaku-13/sloop/internal/events"
@@ -26,16 +27,33 @@ func newTestServer(t *testing.T) (*httptest.Server, *events.Bus) {
 	bus := events.NewBus()
 	cam := camera.New(&config.Camera{Name: "phone", URL: "rtsp://x"}, t.TempDir(), quiet, bus)
 	janitor := record.NewJanitor(record.Policy{Root: t.TempDir()}, quiet, bus)
-	srv := httptest.NewServer(New([]*camera.Camera{cam}, janitor, bus, quiet).Handler())
+	h := New([]*camera.Camera{cam}, janitor, bus, quiet).Handler()
+	// Act as the user named in the X-Test-User header, with the role in
+	// X-Test-Role, the way auth.Protect does for real logins.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if u := r.Header.Get("X-Test-User"); u != "" {
+			r = r.WithContext(auth.WithIdentity(r.Context(), u, r.Header.Get("X-Test-Role")))
+		}
+		h.ServeHTTP(w, r)
+	}))
 	t.Cleanup(srv.Close)
 	return srv, bus
 }
 
 func dial(t *testing.T, srv *httptest.Server) *websocket.Conn {
 	t.Helper()
+	return dialAs(t, srv, "", "")
+}
+
+func dialAs(t *testing.T, srv *httptest.Server, user, role string) *websocket.Conn {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/ws", nil)
+	var opts *websocket.DialOptions
+	if user != "" {
+		opts = &websocket.DialOptions{HTTPHeader: http.Header{"X-Test-User": {user}, "X-Test-Role": {role}}}
+	}
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/ws", opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,11 +98,47 @@ func TestWebSocketSnapshotThenEvents(t *testing.T) {
 		t.Errorf("snapshot cameras = %+v", snap.Cameras)
 	}
 
-	// Login events are internal; the camera event after it must arrive next.
-	bus.Publish(events.Event{Type: events.LoginFailed, Data: map[string]string{"user": "x"}})
 	bus.Publish(events.Event{Type: events.CameraOnline, Camera: "phone"})
 	if m := read(t, conn); m.Type != events.CameraOnline || m.Camera != "phone" {
 		t.Errorf("got %+v, want camera.online for phone", m)
+	}
+}
+
+func TestWebSocketLoginEventsForAdminsOnly(t *testing.T) {
+	srv, bus := newTestServer(t)
+	admin := dialAs(t, srv, "david", auth.RoleAdmin)
+	viewer := dialAs(t, srv, "mom", auth.RoleViewer)
+	read(t, admin)
+	read(t, viewer)
+
+	bus.Publish(events.Event{Type: events.LoginFailed, Data: auth.LoginData{User: "x", IP: "1.2.3.4"}})
+	bus.Publish(events.Event{Type: events.CameraOnline, Camera: "phone"})
+
+	if m := read(t, admin); m.Type != events.LoginFailed {
+		t.Errorf("admin: got %s, want auth.login_failed first", m.Type)
+	}
+	if m := read(t, viewer); m.Type != events.CameraOnline {
+		t.Errorf("viewer: got %s, want camera.online (no login events)", m.Type)
+	}
+}
+
+func TestWebSocketClosesWhenTheUserChanges(t *testing.T) {
+	srv, bus := newTestServer(t)
+	mom := dialAs(t, srv, "mom", auth.RoleAdmin)
+	dad := dialAs(t, srv, "dad", auth.RoleAdmin)
+	read(t, mom)
+	read(t, dad)
+
+	bus.Publish(events.Event{Type: events.UserChanged, Data: auth.UserChangedData{User: "mom"}})
+	bus.Publish(events.Event{Type: events.CameraOnline, Camera: "phone"})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, _, err := mom.Read(ctx); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+		t.Errorf("mom's socket: got %v, want it closed so the page reconnects", err)
+	}
+	if m := read(t, dad); m.Type != events.CameraOnline {
+		t.Errorf("dad's socket should stay open, got %s", m.Type)
 	}
 }
 
