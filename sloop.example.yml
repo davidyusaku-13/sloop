@@ -1,0 +1,28 @@
+# Copy this file to sloop.yml and edit it.
+
+server:
+  # 127.0.0.1 only accepts connections from this computer. Sloop has no login
+  # yet, so only change this to 0.0.0.0:5080 (any device on your network) on a
+  # network you trust.
+  listen: 127.0.0.1:5080
+
+storage:
+  path: recordings
+  # Delete recordings older than this many days. 0 keeps everything.
+  retain_days: 3
+
+cameras:
+  # Camera names become folder names and URLs: lowercase, digits, - or _.
+  phone:
+    # IP Webcam (Android): start the server in the app and use the IP it shows.
+    # If you set a login in the app: rtsp://user:pass@192.168.1.50:8080/h264_opus.sdp
+    url: rtsp://192.168.1.50:8080/h264_opus.sdp
+    record:
+      enabled: true
+      segment_seconds: 60
+      # Record the phone's microphone too.
+      audio: false
+    live:
+      # The live preview in the browser. Lower values use less CPU.
+      fps: 5
+      width: 640

@@ -1,0 +1,10 @@
+# Local config can contain camera passwords
+/sloop.yml
+
+# Recordings
+/recordings/
+
+# Build output
+/sloop
+/sloop.exe
+/dist/

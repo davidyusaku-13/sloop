@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sloop</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f6f7f8; --card: #fff; --fg: #1b1f24; --muted: #5b6470; --line: #d9dde2; --ok: #1a7f37; --bad: #b42318; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #111418; --card: #1a1f25; --fg: #e8eaed; --muted: #a1a9b3; --line: #2c333b; --ok: #4ac26b; --bad: #f97066; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+  header { padding: 16px 20px; border-bottom: 1px solid var(--line); }
+  h1 { margin: 0; font-size: 18px; }
+  main { padding: 20px; display: grid; gap: 20px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); }
+  .cam { background: var(--card); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .cam img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #000; }
+  .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; }
+  .name { font-weight: 600; }
+  .status { font-size: 13px; color: var(--muted); }
+  .status.online { color: var(--ok); }
+  .status.offline { color: var(--bad); }
+  details { border-top: 1px solid var(--line); padding: 10px 14px; }
+  summary { cursor: pointer; color: var(--muted); }
+  summary:focus-visible, a:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+  ul { margin: 8px 0 0; padding: 0; list-style: none; max-height: 220px; overflow-y: auto; }
+  li a { display: block; padding: 6px 0; color: inherit; }
+  .empty { color: var(--muted); }
+</style>
+</head>
+<body>
+<header><h1>Sloop</h1></header>
+<main id="cams"><p class="empty">Loading cameras...</p></main>
+<script>
+const root = document.getElementById("cams");
+
+function cameraCard(cam) {
+  const card = document.createElement("section");
+  card.className = "cam";
+  card.innerHTML = `
+    <img alt="Live view of ${cam.name}" src="/live/${encodeURIComponent(cam.name)}">
+    <div class="bar"><span class="name"></span><span class="status" aria-live="polite"></span></div>
+    <details><summary>Recordings</summary><ul></ul></details>`;
+  card.querySelector(".name").textContent = cam.name;
+  card.querySelector("details").addEventListener("toggle", (e) => {
+    if (e.target.open) loadRecordings(cam.name, card.querySelector("ul"));
+  });
+  return card;
+}
+
+async function loadRecordings(name, list) {
+  list.innerHTML = "<li class='empty'>Loading...</li>";
+  const segments = await (await fetch(`/api/cameras/${encodeURIComponent(name)}/recordings`)).json();
+  list.replaceChildren(...(segments.length ? segments.map((s) => {
+    const li = document.createElement("li");
+    const a = document.createElement("a");
+    a.href = `/recordings/${encodeURIComponent(name)}/${s.file}`;
+    a.textContent = `${new Date(s.start).toLocaleString()} (${(s.size / 1048576).toFixed(1)} MB)`;
+    li.append(a);
+    return li;
+  }) : [Object.assign(document.createElement("li"), { className: "empty", textContent: "No recordings yet" })]));
+}
+
+function updateStatus(cams) {
+  for (const cam of cams) {
+    const el = document.querySelector(`[data-cam="${CSS.escape(cam.name)}"] .status`);
+    if (!el) continue;
+    el.className = "status " + (cam.online ? "online" : "offline");
+    el.textContent = cam.online ? (cam.recording ? "Live, recording" : "Live") : "Offline, reconnecting";
+  }
+}
+
+async function refresh() {
+  try {
+    const cams = await (await fetch("/api/cameras")).json();
+    if (!root.querySelector(".cam")) {
+      root.replaceChildren(...cams.map((cam) => {
+        const card = cameraCard(cam);
+        card.dataset.cam = cam.name;
+        return card;
+      }));
+    }
+    updateStatus(cams);
+  } catch {
+    for (const el of document.querySelectorAll(".status")) {
+      el.className = "status offline";
+      el.textContent = "Sloop is not responding";
+    }
+  }
+}
+
+refresh();
+setInterval(refresh, 3000);
+</script>
+</body>
+</html>
