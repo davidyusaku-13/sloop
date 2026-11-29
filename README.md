@@ -61,6 +61,11 @@ full anyway, for example because other files fill it, the web page shows a
 warning. A phone at 1080p records about 8 GB an hour, so lowering the
 resolution in IP Webcam makes recordings last much longer.
 
+Sloop keeps an index of the recordings in `recordings/sloop.db` (SQLite),
+so the recordings list and its per-day summary load quickly. The MP4 files
+stay the source of truth: if the index is deleted or damaged, Sloop rebuilds
+it from the files on the next start.
+
 ## Login
 
 The web page and API need a login. There are two roles:

@@ -1,0 +1,247 @@
+package catalog
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/davidyusaku-13/sloop/internal/events"
+	"github.com/davidyusaku-13/sloop/internal/record"
+)
+
+var (
+	quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
+	ctx   = context.Background()
+)
+
+const segLen = time.Minute
+
+func minute(time.Duration) SegmentLength { return func(string) time.Duration { return segLen } }
+
+// segment writes a dummy segment that started at start and was last written
+// at end, the way ffmpeg leaves a finished one.
+func segment(t *testing.T, root, camera string, start, end time.Time, size int) string {
+	t.Helper()
+	path := filepath.Join(root, camera, start.Format("20060102-150405")+".mp4")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, make([]byte, size), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, end, end); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func newCatalog(t *testing.T, bus *events.Bus) (*Catalog, string) {
+	t.Helper()
+	root := t.TempDir()
+	c, err := Open(filepath.Join(root, "sloop.db"), quiet, bus)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	return c, root
+}
+
+// base is a fixed local time, so day grouping doesn't depend on when the
+// test runs.
+var base = time.Date(2026, 11, 28, 23, 58, 0, 0, time.Local)
+
+func TestSyncAddsFinishedSegmentsOnly(t *testing.T) {
+	bus := events.NewBus()
+	sub := bus.Subscribe(16)
+	defer sub.Close()
+	c, root := newCatalog(t, bus)
+	c.now = func() time.Time { return base.Add(5 * time.Minute) }
+
+	segment(t, root, "phone", base, base.Add(segLen), 100)                               // finished
+	segment(t, root, "phone", base.Add(segLen), base.Add(2*segLen), 200)                 // finished
+	segment(t, root, "phone", base.Add(4*segLen), base.Add(4*segLen+40*time.Second), 50) // still being written
+
+	n, err := c.Sync(ctx, root, minute(segLen))
+	if err != nil || n != 2 {
+		t.Fatalf("Sync: added %d, err %v; want 2", n, err)
+	}
+	segs, _ := c.List(ctx, "phone", time.Time{}, time.Time{}, 0)
+	if len(segs) != 2 || segs[0].Bytes != 200 || !segs[0].Start.Equal(base.Add(segLen)) {
+		t.Fatalf("List = %+v", segs)
+	}
+	if got := len(sub.C()); got != 2 {
+		t.Errorf("got %d recording.added events, want 2", got)
+	}
+	if e := <-sub.C(); e.Type != events.RecordingAdded || e.Camera != "phone" {
+		t.Errorf("event = %+v", e)
+	}
+
+	// Syncing again changes nothing and announces nothing.
+	for len(sub.C()) > 0 {
+		<-sub.C()
+	}
+	if n, _ := c.Sync(ctx, root, minute(segLen)); n != 0 || len(sub.C()) != 0 {
+		t.Errorf("second Sync added %d and sent %d events", n, len(sub.C()))
+	}
+}
+
+func TestSyncPicksUpTheLastSegmentOfAStoppedCamera(t *testing.T) {
+	c, root := newCatalog(t, nil)
+	segment(t, root, "phone", base, base.Add(segLen), 100)
+	c.now = func() time.Time { return base.Add(segLen + 10*time.Second) }
+	if n, _ := c.Sync(ctx, root, minute(segLen)); n != 0 {
+		t.Fatal("a segment written 10 seconds ago may still be recording")
+	}
+	c.now = func() time.Time { return base.Add(3 * segLen) }
+	if n, _ := c.Sync(ctx, root, minute(segLen)); n != 1 {
+		t.Error("once nothing has written to it for a while, the last segment is finished")
+	}
+}
+
+func TestSyncRemovesWhatIsGoneFromDisk(t *testing.T) {
+	c, root := newCatalog(t, nil)
+	c.now = func() time.Time { return base.Add(time.Hour) }
+	gone := segment(t, root, "phone", base, base.Add(segLen), 100)
+	segment(t, root, "phone", base.Add(segLen), base.Add(2*segLen), 100)
+	segment(t, root, "door", base, base.Add(segLen), 100)
+	c.Sync(ctx, root, minute(segLen))
+
+	os.Remove(gone)
+	os.RemoveAll(filepath.Join(root, "door"))
+	c.Sync(ctx, root, minute(segLen))
+
+	if segs, _ := c.List(ctx, "phone", time.Time{}, time.Time{}, 0); len(segs) != 1 {
+		t.Errorf("phone: %d segments, want 1", len(segs))
+	}
+	if segs, _ := c.List(ctx, "door", time.Time{}, time.Time{}, 0); len(segs) != 0 {
+		t.Errorf("door folder was deleted, but %d segments remain", len(segs))
+	}
+}
+
+func TestRemoveOnJanitorEvent(t *testing.T) {
+	bus := events.NewBus()
+	c, root := newCatalog(t, bus)
+	c.now = func() time.Time { return base.Add(time.Hour) }
+	segment(t, root, "phone", base, base.Add(segLen), 100)
+	segment(t, root, "phone", base.Add(segLen), base.Add(2*segLen), 100)
+	c.Sync(ctx, root, minute(segLen))
+
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { c.Run(runCtx, root, minute(segLen), time.Hour); close(done) }()
+	defer func() { cancel(); <-done }()
+
+	// The janitor deleted one file and says so; Run removes the row long
+	// before the next hourly Sync.
+	file := base.Format("20060102-150405") + ".mp4"
+	time.Sleep(50 * time.Millisecond) // let Run subscribe
+	bus.Publish(events.Event{Type: events.StorageDeleted, Data: record.DeletedData{
+		Count: 1, Files: []record.SegmentRef{{Camera: "phone", File: file}},
+	}})
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		segs, _ := c.List(ctx, "phone", time.Time{}, time.Time{}, 0)
+		if len(segs) == 1 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("still %d segments after the deletion event", len(segs))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestListRangeAndLimit(t *testing.T) {
+	c, root := newCatalog(t, nil)
+	c.now = func() time.Time { return base.Add(time.Hour) }
+	for i := range 5 {
+		start := base.Add(time.Duration(i) * segLen)
+		segment(t, root, "phone", start, start.Add(segLen), 10)
+	}
+	c.Sync(ctx, root, minute(segLen))
+
+	// [base+90s, base+150s) overlaps the segments starting at +60s and +120s.
+	segs, _ := c.List(ctx, "phone", base.Add(90*time.Second), base.Add(150*time.Second), 0)
+	if len(segs) != 2 || !segs[0].Start.Equal(base.Add(2*segLen)) || !segs[1].Start.Equal(base.Add(segLen)) {
+		t.Errorf("range: %+v", segs)
+	}
+	if segs, _ := c.List(ctx, "phone", time.Time{}, time.Time{}, 3); len(segs) != 3 {
+		t.Errorf("limit: got %d, want 3", len(segs))
+	}
+}
+
+func TestDaysGroupsByLocalDate(t *testing.T) {
+	c, root := newCatalog(t, nil)
+	c.now = func() time.Time { return base.Add(time.Hour) }
+	// base is 23:58, so these segments cross midnight.
+	for i := range 4 {
+		start := base.Add(time.Duration(i) * segLen)
+		segment(t, root, "phone", start, start.Add(segLen), 1000)
+	}
+	c.Sync(ctx, root, minute(segLen))
+
+	days, err := c.Days(ctx, "phone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(days) != 2 || days[0].Date != "2026-11-29" || days[0].Segments != 2 ||
+		days[1].Date != "2026-11-28" || days[1].Segments != 2 ||
+		days[1].Seconds != 120 || days[1].Bytes != 2000 {
+		t.Errorf("days = %+v", days)
+	}
+}
+
+func TestRebuildAfterTheDatabaseIsLost(t *testing.T) {
+	root := t.TempDir()
+	dbPath := filepath.Join(root, "sloop.db")
+	segment(t, root, "phone", base, base.Add(segLen), 100)
+
+	c, err := Open(dbPath, quiet, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.now = func() time.Time { return base.Add(time.Hour) }
+	c.Sync(ctx, root, minute(segLen))
+	c.Close()
+
+	// A damaged file is moved aside, and a sync rebuilds the index.
+	for _, suffix := range []string{"-wal", "-shm"} {
+		os.Remove(dbPath + suffix)
+	}
+	if err := os.WriteFile(dbPath, []byte("this is not a database"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, err = Open(dbPath, quiet, nil)
+	if err != nil {
+		t.Fatalf("a damaged database should be replaced, got %v", err)
+	}
+	defer c.Close()
+	c.now = func() time.Time { return base.Add(time.Hour) }
+	if n, _ := c.Sync(ctx, root, minute(segLen)); n != 1 {
+		t.Errorf("rebuild added %d segments, want 1", n)
+	}
+	matches, _ := filepath.Glob(dbPath + ".broken-*")
+	if len(matches) == 0 {
+		t.Error("the damaged file should be kept aside, not deleted")
+	}
+}
+
+func TestRefusesADatabaseFromANewerSloop(t *testing.T) {
+	c, root := newCatalog(t, nil)
+	c.db.Exec("PRAGMA user_version = 99")
+	c.Close()
+	// Not a damaged file: it must not be replaced, so the newer Sloop's
+	// data survives a downgrade.
+	_, err := Open(filepath.Join(root, "sloop.db"), quiet, nil)
+	if !errors.Is(err, errNewerSchema) {
+		t.Fatalf("got %v, want errNewerSchema", err)
+	}
+	if matches, _ := filepath.Glob(filepath.Join(root, "sloop.db.broken-*")); len(matches) != 0 {
+		t.Error("a newer database was moved aside as if it were damaged")
+	}
+}

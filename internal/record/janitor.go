@@ -62,8 +62,9 @@ type Janitor struct {
 
 // DeletedData is the Data of a storage.deleted event.
 type DeletedData struct {
-	Count     int    `json:"count"`
-	FreeBytes uint64 `json:"free_bytes"`
+	Count     int          `json:"count"`
+	FreeBytes uint64       `json:"free_bytes"`
+	Files     []SegmentRef `json:"files"`
 }
 
 // NewJanitor creates a janitor. bus may be nil.
@@ -112,7 +113,7 @@ func (j *Janitor) RunOnce(now time.Time) error {
 		return err
 	}
 
-	deleted := 0
+	var removed []SegmentRef
 	var deletable []segmentFile
 	for camera, files := range byCamera {
 		keep := files[len(files)-1:]
@@ -122,7 +123,7 @@ func (j *Janitor) RunOnce(now time.Time) error {
 			var kept []segmentFile
 			for _, f := range older {
 				if f.mod.Before(cutoff) && j.remove(f) {
-					deleted++
+					removed = append(removed, f.ref())
 					continue
 				}
 				kept = append(kept, f)
@@ -149,7 +150,7 @@ func (j *Janitor) RunOnce(now time.Time) error {
 			next++
 			if j.remove(f) {
 				gone[f.path] = true
-				deleted++
+				removed = append(removed, f.ref())
 				return f.size, true
 			}
 		}
@@ -216,8 +217,8 @@ func (j *Janitor) RunOnce(now time.Time) error {
 		st.Cameras[camera] = u
 	}
 
-	if deleted > 0 {
-		j.log.Info("deleted old recordings", "count", deleted, "free_gb", gb(free))
+	if len(removed) > 0 {
+		j.log.Info("deleted old recordings", "count", len(removed), "free_gb", gb(free))
 	}
 	if st.LowSpace {
 		j.log.Error("disk is still nearly full after deleting recordings",
@@ -230,8 +231,9 @@ func (j *Janitor) RunOnce(now time.Time) error {
 	j.mu.Unlock()
 
 	j.bus.Publish(events.Event{Type: events.StorageStatus, Time: now, Data: st})
-	if deleted > 0 {
-		j.bus.Publish(events.Event{Type: events.StorageDeleted, Time: now, Data: DeletedData{Count: deleted, FreeBytes: free}})
+	if len(removed) > 0 {
+		j.bus.Publish(events.Event{Type: events.StorageDeleted, Time: now,
+			Data: DeletedData{Count: len(removed), FreeBytes: free, Files: removed}})
 	}
 	switch {
 	case st.LowSpace && (first || !wasLow):
@@ -240,6 +242,10 @@ func (j *Janitor) RunOnce(now time.Time) error {
 		j.bus.Publish(events.Event{Type: events.StorageOK, Time: now, Data: st})
 	}
 	return nil
+}
+
+func (f segmentFile) ref() SegmentRef {
+	return SegmentRef{Camera: f.camera, File: filepath.Base(f.path)}
 }
 
 func (j *Janitor) retainDays(camera string) int {

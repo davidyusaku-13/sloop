@@ -19,6 +19,9 @@ const (
 	StorageOK      = "storage.ok"
 	StorageDeleted = "storage.deleted"
 
+	// RecordingAdded means a segment finished and is in the catalog.
+	RecordingAdded = "recording.added"
+
 	Login       = "auth.login"
 	LoginFailed = "auth.login_failed"
 	// UserChanged means a user's role or password changed, or the user was

@@ -17,6 +17,15 @@ type Segment struct {
 	File  string    `json:"file"`
 	Start time.Time `json:"start"`
 	Size  int64     `json:"size"`
+	// Modified is when ffmpeg last wrote the file: the segment's end time
+	// once it's finished.
+	Modified time.Time `json:"modified"`
+}
+
+// SegmentRef names one segment of one camera.
+type SegmentRef struct {
+	Camera string `json:"camera"`
+	File   string `json:"file"`
 }
 
 // IsSegmentName reports whether name is a valid segment file name. Use it to
@@ -45,7 +54,7 @@ func List(dir string) ([]Segment, error) {
 		if err != nil {
 			continue
 		}
-		segments = append(segments, Segment{File: e.Name(), Start: start, Size: info.Size()})
+		segments = append(segments, Segment{File: e.Name(), Start: start, Size: info.Size(), Modified: info.ModTime()})
 	}
 	sort.Slice(segments, func(i, j int) bool { return segments[i].Start.After(segments[j].Start) })
 	return segments, nil

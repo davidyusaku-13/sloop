@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/davidyusaku-13/sloop/internal/auth"
 	"github.com/davidyusaku-13/sloop/internal/camera"
+	"github.com/davidyusaku-13/sloop/internal/catalog"
 	"github.com/davidyusaku-13/sloop/internal/config"
 	"github.com/davidyusaku-13/sloop/internal/events"
 	"github.com/davidyusaku-13/sloop/internal/record"
@@ -26,8 +28,21 @@ func newTestServer(t *testing.T) (*httptest.Server, *events.Bus) {
 	t.Helper()
 	bus := events.NewBus()
 	cam := camera.New(&config.Camera{Name: "phone", URL: "rtsp://x"}, t.TempDir(), quiet, bus)
-	janitor := record.NewJanitor(record.Policy{Root: t.TempDir()}, quiet, bus)
-	h := New([]*camera.Camera{cam}, janitor, bus, quiet).Handler()
+	srv, bus, _ := newTestServerWithCatalog(t, bus, cam, t.TempDir())
+	return srv, bus
+}
+
+// newTestServerWithCatalog serves cam with a catalog of the recordings
+// under root.
+func newTestServerWithCatalog(t *testing.T, bus *events.Bus, cam *camera.Camera, root string) (*httptest.Server, *events.Bus, *catalog.Catalog) {
+	t.Helper()
+	janitor := record.NewJanitor(record.Policy{Root: root}, quiet, bus)
+	cat, err := catalog.Open(filepath.Join(t.TempDir(), "sloop.db"), quiet, bus)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cat.Close() })
+	h := New([]*camera.Camera{cam}, janitor, cat, bus, quiet).Handler()
 	// Act as the user named in the X-Test-User header, with the role in
 	// X-Test-Role, the way auth.Protect does for real logins.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -37,7 +52,7 @@ func newTestServer(t *testing.T) (*httptest.Server, *events.Bus) {
 		h.ServeHTTP(w, r)
 	}))
 	t.Cleanup(srv.Close)
-	return srv, bus
+	return srv, bus, cat
 }
 
 func dial(t *testing.T, srv *httptest.Server) *websocket.Conn {

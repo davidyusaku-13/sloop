@@ -13,12 +13,14 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/davidyusaku-13/sloop/internal/auth"
 	"github.com/davidyusaku-13/sloop/internal/camera"
+	"github.com/davidyusaku-13/sloop/internal/catalog"
 	"github.com/davidyusaku-13/sloop/internal/config"
 	"github.com/davidyusaku-13/sloop/internal/events"
 	"github.com/davidyusaku-13/sloop/internal/record"
@@ -84,6 +86,21 @@ func run(configPath string, log *slog.Logger) error {
 		return fmt.Errorf("check storage: %w", err)
 	}
 
+	// The recordings index lives next to the recordings. It's rebuilt from
+	// the files when missing, so the first start after an upgrade may take
+	// a moment on a large recordings folder.
+	cat, err := catalog.Open(filepath.Join(cfg.Storage.Path, "sloop.db"), log, bus)
+	if err != nil {
+		return err
+	}
+	defer cat.Close()
+	segLen := segmentLengths(cfg)
+	if n, err := cat.Sync(context.Background(), cfg.Storage.Path, segLen); err != nil {
+		return fmt.Errorf("index recordings: %w", err)
+	} else if n > 0 {
+		log.Info("indexed recordings", "added", n)
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -95,8 +112,9 @@ func run(configPath string, log *slog.Logger) error {
 		wg.Go(func() { cam.Run(ctx) })
 	}
 	wg.Go(func() { janitor.Run(ctx, time.Minute) })
+	wg.Go(func() { cat.Run(ctx, cfg.Storage.Path, segLen, 15*time.Second) })
 
-	webServer := web.New(cams, janitor, bus, log)
+	webServer := web.New(cams, janitor, cat, bus, log)
 	webServer.SetLoginEnabled(cfg.Auth.IsEnabled())
 	handler := webServer.Handler()
 	if cfg.Auth.IsEnabled() {
@@ -222,4 +240,15 @@ func openURLs(scheme, listen string, addr net.Addr) []string {
 		urls = append(urls, scheme+"://"+net.JoinHostPort(ip, port))
 	}
 	return urls
+}
+
+// segmentLengths returns each camera's segment length. Folders of cameras
+// that are no longer in the config get the default.
+func segmentLengths(cfg *config.Config) catalog.SegmentLength {
+	return func(camera string) time.Duration {
+		if c, ok := cfg.Cameras[camera]; ok {
+			return time.Duration(c.Record.SegmentSeconds) * time.Second
+		}
+		return time.Minute
+	}
 }

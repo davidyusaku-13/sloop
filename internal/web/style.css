@@ -78,3 +78,6 @@ details { border-top: 1px solid var(--line); padding: 10px 14px; }
 summary { cursor: pointer; color: var(--muted); }
 .cam ul { margin: 8px 0 0; padding: 0; list-style: none; max-height: 220px; overflow-y: auto; }
 .cam li a { display: block; padding: 6px 0; }
+.cam details.day { border: 0; padding: 4px 0; }
+.cam details.day summary { color: var(--fg); }
+.cam details.day ul { margin: 4px 0 4px 16px; max-height: 260px; }

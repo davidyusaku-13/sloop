@@ -1,0 +1,88 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/davidyusaku-13/sloop/internal/camera"
+	"github.com/davidyusaku-13/sloop/internal/catalog"
+	"github.com/davidyusaku-13/sloop/internal/config"
+	"github.com/davidyusaku-13/sloop/internal/events"
+)
+
+func get(t *testing.T, u string) (int, []byte) {
+	t.Helper()
+	resp, err := http.Get(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, b
+}
+
+func TestRecordingsAPI(t *testing.T) {
+	root := t.TempDir()
+	bus := events.NewBus()
+	cam := camera.New(&config.Camera{Name: "phone", URL: "rtsp://x"}, root, quiet, bus)
+
+	// Three finished one-minute segments from an hour ago, as dummy files.
+	start := time.Now().Add(-time.Hour).Truncate(time.Minute)
+	for i := range 3 {
+		s := start.Add(time.Duration(i) * time.Minute)
+		path := filepath.Join(root, "phone", s.Format("20060102-150405")+".mp4")
+		os.MkdirAll(filepath.Dir(path), 0o755)
+		os.WriteFile(path, make([]byte, 1000), 0o644)
+		e := s.Add(time.Minute)
+		os.Chtimes(path, e, e)
+	}
+	srv, _, cat := newTestServerWithCatalog(t, bus, cam, root)
+	if _, err := cat.Sync(context.Background(), root, func(string) time.Duration { return time.Minute }); err != nil {
+		t.Fatal(err)
+	}
+	base := srv.URL + "/api/cameras/phone/recordings"
+
+	code, body := get(t, base)
+	var all []catalog.Segment
+	json.Unmarshal(body, &all)
+	if code != 200 || len(all) != 3 || !all[0].Start.After(all[2].Start) {
+		t.Fatalf("list: %d %s", code, body)
+	}
+
+	// A range covering only the middle segment.
+	from := start.Add(70 * time.Second).Format(time.RFC3339)
+	to := start.Add(110 * time.Second).Format(time.RFC3339)
+	code, body = get(t, base+"?from="+url.QueryEscape(from)+"&to="+url.QueryEscape(to))
+	var mid []catalog.Segment
+	json.Unmarshal(body, &mid)
+	if code != 200 || len(mid) != 1 || !mid[0].Start.Equal(start.Add(time.Minute)) {
+		t.Errorf("range: %d %s", code, body)
+	}
+
+	code, body = get(t, base+"/days")
+	var days []catalog.Day
+	json.Unmarshal(body, &days)
+	total := 0
+	for _, d := range days {
+		total += d.Segments
+	}
+	if code != 200 || total != 3 {
+		t.Errorf("days: %d %s", code, body)
+	}
+
+	for _, bad := range []string{"?from=yesterday", "?limit=0", "?limit=99999"} {
+		if code, _ := get(t, base+bad); code != http.StatusBadRequest {
+			t.Errorf("%s: got %d, want 400", bad, code)
+		}
+	}
+	if code, _ := get(t, srv.URL+"/api/cameras/nope/recordings"); code != http.StatusNotFound {
+		t.Errorf("unknown camera: got %d, want 404", code)
+	}
+}

@@ -113,7 +113,8 @@ Frigate: [frigate/record](FUNCTIONS.md#frigaterecord) (66), `storage.py` in
 | Pre-capture and post-capture around events | ✅ | ❌ | Next |
 | Delete oldest recordings when the disk is nearly full | ✅ | ✅ (`min_free_gb`, checked every minute) | |
 | Cap the total size of recordings | ❌ | ➕ (`max_size_gb`) | |
-| Recordings database | ✅ (SQLite) | ❌ (reads the folder) | Next 📴 (testable with dummy files) |
+| Recordings database | ✅ (SQLite) | ✅ (SQLite index of segments, rebuilt from the files when missing) | |
+| Recordings per day | ✅ | ✅ (`/recordings/days`, grouped list in the UI) | |
 | Export a clip or timelapse | ✅ | ❌ | Later |
 | Substream recording with its own retention | ✅ | ❌ | Later |
 
@@ -159,7 +160,7 @@ Frigate: [web/src](FUNCTIONS.md#websrc) (1,077 functions, React)
 | Feature | Frigate | Sloop | Plan |
 |---|---|---|---|
 | Live camera grid with status | ✅ | ✅ | |
-| Recordings list and playback | ✅ (timeline scrubbing) | 🟡 (a list of files) | Next (timeline) |
+| Recordings list and playback | ✅ (timeline scrubbing) | 🟡 (a list grouped by day) | Next (timeline) |
 | Review and Explore pages | ✅ | ❌ | Next |
 | Settings and config editor | ✅ (`config_save`, `config_raw`) | ❌ | Later 📴 |
 | Add Camera wizard | ✅ | ❌ (`sloop discover` instead) | Later |
@@ -293,7 +294,6 @@ real or fake.
 | Web push notifications | Notifications and integrations | Frigate |
 | Alert when a camera goes offline | Notifications and integrations | Sloop idea |
 | Prometheus metrics | Metrics and logs | Frigate |
-| Recordings database | Recording | Frigate |
 | Apply config changes without a restart | Setup, discovery, deployment | Frigate (partly) |
 | Run at startup, restart after a crash | Setup, discovery, deployment | Sloop idea |
 | Back up and restore | Setup, discovery, deployment | Sloop idea |

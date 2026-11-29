@@ -32,6 +32,7 @@ var wsEvents = map[string]bool{
 	events.StorageLow:       true,
 	events.StorageOK:        true,
 	events.StorageDeleted:   true,
+	events.RecordingAdded:   true,
 }
 
 var adminEvents = map[string]bool{

@@ -4,14 +4,17 @@ package web
 import (
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"github.com/davidyusaku-13/sloop/internal/auth"
 	"github.com/davidyusaku-13/sloop/internal/camera"
+	"github.com/davidyusaku-13/sloop/internal/catalog"
 	"github.com/davidyusaku-13/sloop/internal/events"
 	"github.com/davidyusaku-13/sloop/internal/record"
 )
@@ -36,13 +39,14 @@ type Server struct {
 	loginEnabled bool
 	bus          *events.Bus
 	janitor      *record.Janitor
+	catalog      *catalog.Catalog
 	cameras      map[string]*camera.Camera
 	order        []string
 	log          *slog.Logger
 }
 
-func New(cams []*camera.Camera, janitor *record.Janitor, bus *events.Bus, log *slog.Logger) *Server {
-	s := &Server{cameras: make(map[string]*camera.Camera), janitor: janitor, bus: bus, log: log}
+func New(cams []*camera.Camera, janitor *record.Janitor, cat *catalog.Catalog, bus *events.Bus, log *slog.Logger) *Server {
+	s := &Server{cameras: make(map[string]*camera.Camera), janitor: janitor, catalog: cat, bus: bus, log: log}
 	for _, c := range cams {
 		s.cameras[c.Config.Name] = c
 		s.order = append(s.order, c.Config.Name)
@@ -59,6 +63,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /nav.js", asset("text/javascript; charset=utf-8", navJS))
 	mux.HandleFunc("GET /api/cameras", s.listCameras)
 	mux.HandleFunc("GET /api/cameras/{name}/recordings", s.listRecordings)
+	mux.HandleFunc("GET /api/cameras/{name}/recordings/days", s.recordingDays)
 	mux.HandleFunc("GET /api/storage", s.storage)
 	mux.HandleFunc("GET /api/me", s.me)
 	mux.HandleFunc("GET /api/ws", s.websocket)
@@ -106,18 +111,66 @@ func (s *Server) cameraStatuses() []cameraStatus {
 	return out
 }
 
+// listRecordings returns a camera's finished segments, newest first.
+// Optional query parameters: from and to (RFC 3339 times; segments that
+// overlap the range), and limit (default 500, at most 5000).
 func (s *Server) listRecordings(w http.ResponseWriter, r *http.Request) {
 	c, ok := s.camera(w, r)
 	if !ok {
 		return
 	}
-	segments, err := record.List(c.RecordDir)
+	q := r.URL.Query()
+	from, err1 := parseTime(q.Get("from"))
+	to, err2 := parseTime(q.Get("to"))
+	limit, err3 := parseLimit(q.Get("limit"))
+	if err := errors.Join(err1, err2, err3); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	segments, err := s.catalog.List(r.Context(), c.Config.Name, from, to, limit)
 	if err != nil {
 		s.log.Error("list recordings", "camera", c.Config.Name, "err", err)
 		http.Error(w, "cannot list recordings", http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, segments)
+}
+
+// recordingDays returns one entry per local day with recordings, newest first.
+func (s *Server) recordingDays(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.camera(w, r)
+	if !ok {
+		return
+	}
+	days, err := s.catalog.Days(r.Context(), c.Config.Name)
+	if err != nil {
+		s.log.Error("list recording days", "camera", c.Config.Name, "err", err)
+		http.Error(w, "cannot list recordings", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, days)
+}
+
+func parseTime(v string) (time.Time, error) {
+	if v == "" {
+		return time.Time{}, nil
+	}
+	t, err := time.Parse(time.RFC3339, v)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("times must look like 2026-11-29T08:00:00+07:00: %q", v)
+	}
+	return t, nil
+}
+
+func parseLimit(v string) (int, error) {
+	if v == "" {
+		return 500, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 || n > 5000 {
+		return 0, fmt.Errorf("limit must be between 1 and 5000: %q", v)
+	}
+	return n, nil
 }
 
 // me returns the logged-in user; the name is empty when login is turned off.

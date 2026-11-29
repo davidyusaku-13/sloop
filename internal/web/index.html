@@ -40,17 +40,68 @@ function cameraCard(cam) {
   return card;
 }
 
+function emptyItem(text) {
+  return Object.assign(document.createElement("li"), { className: "empty", textContent: text });
+}
+
+function formatDuration(seconds) {
+  const h = Math.floor(seconds / 3600), m = Math.round((seconds % 3600) / 60);
+  return h ? `${h} h ${m} min` : `${m} min`;
+}
+
+// loadRecordings lists the days with recordings; each day opens to its
+// segments. Days that were open stay open when the list reloads.
 async function loadRecordings(name, list) {
-  list.innerHTML = "<li class='empty'>Loading...</li>";
-  const segments = await (await fetch(`/api/cameras/${encodeURIComponent(name)}/recordings`)).json();
-  list.replaceChildren(...(segments.length ? segments.map((s) => {
+  const open = new Set([...list.querySelectorAll("details[open]")].map((d) => d.dataset.date));
+  const cam = encodeURIComponent(name);
+  let days;
+  try {
+    days = await (await fetch(`/api/cameras/${cam}/recordings/days`)).json();
+  } catch {
+    list.replaceChildren(emptyItem("Couldn't load recordings"));
+    return;
+  }
+  if (!days.length) {
+    list.replaceChildren(emptyItem("No recordings yet"));
+    return;
+  }
+  list.replaceChildren(...days.map((d) => {
     const li = document.createElement("li");
-    const a = document.createElement("a");
-    a.href = `/recordings/${encodeURIComponent(name)}/${s.file}`;
-    a.textContent = `${new Date(s.start).toLocaleString()} (${(s.size / 1048576).toFixed(1)} MB)`;
-    li.append(a);
+    const day = Object.assign(document.createElement("details"), { className: "day" });
+    day.dataset.date = d.date;
+    const label = new Date(d.date + "T00:00:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+    day.append(Object.assign(document.createElement("summary"), {
+      textContent: `${label}: ${formatDuration(d.seconds)}, ${formatBytes(d.size)}`,
+    }));
+    const segs = document.createElement("ul");
+    day.append(segs);
+    day.addEventListener("toggle", () => { if (day.open) loadDay(cam, d.date, segs); });
+    li.append(day);
+    if (open.has(d.date)) day.open = true;
     return li;
-  }) : [Object.assign(document.createElement("li"), { className: "empty", textContent: "No recordings yet" })]));
+  }));
+}
+
+async function loadDay(cam, date, list) {
+  list.replaceChildren(emptyItem("Loading..."));
+  const from = new Date(date + "T00:00:00");
+  const to = new Date(from);
+  to.setDate(to.getDate() + 1);
+  const q = `from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}&limit=5000`;
+  try {
+    const segments = await (await fetch(`/api/cameras/${cam}/recordings?${q}`)).json();
+    list.replaceChildren(...segments.map((s) => {
+      const li = document.createElement("li");
+      const a = document.createElement("a");
+      a.href = `/recordings/${cam}/${s.file}`;
+      const t = (d) => new Date(d).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      a.textContent = `${t(s.start)} to ${t(s.end)} (${formatBytes(s.size)})`;
+      li.append(a);
+      return li;
+    }));
+  } catch {
+    list.replaceChildren(emptyItem("Couldn't load this day"));
+  }
 }
 
 function formatBytes(n) {
@@ -138,6 +189,7 @@ function handle(msg) {
       updateStorage(msg.data);
       break;
     case "storage.deleted":
+    case "recording.added":
       reloadOpenRecordings();
       break;
   }

@@ -1,0 +1,373 @@
+// Package catalog keeps an index of recorded segments in SQLite.
+//
+// The MP4 files on disk are the source of truth; the catalog only remembers
+// what is there, so listing and the timeline don't have to read every
+// folder. Deleting the database file is safe: Sync rebuilds it from disk.
+package catalog
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"time"
+
+	_ "modernc.org/sqlite" // pure-Go SQLite driver, so builds need no C compiler
+
+	"github.com/davidyusaku-13/sloop/internal/events"
+	"github.com/davidyusaku-13/sloop/internal/record"
+)
+
+// errNewerSchema means a newer Sloop made the database. It isn't damaged,
+// so Open leaves it alone instead of replacing it.
+var errNewerSchema = errors.New("made by a newer version of Sloop")
+
+// schemaVersion is stored in SQLite's user_version. Bump it with a new entry
+// in migrations when the schema changes.
+const schemaVersion = 1
+
+var migrations = []string{
+	// 1: segments.
+	`CREATE TABLE segments (
+		camera   TEXT    NOT NULL,
+		file     TEXT    NOT NULL,
+		start_ms INTEGER NOT NULL,
+		end_ms   INTEGER NOT NULL,
+		bytes    INTEGER NOT NULL,
+		PRIMARY KEY (camera, file)
+	) WITHOUT ROWID;
+	CREATE INDEX segments_camera_start ON segments (camera, start_ms);`,
+}
+
+// Segment is one recorded file.
+type Segment struct {
+	Camera string    `json:"camera"`
+	File   string    `json:"file"`
+	Start  time.Time `json:"start"`
+	End    time.Time `json:"end"`
+	Bytes  int64     `json:"size"`
+}
+
+// Day summarizes one camera's recordings on one calendar day.
+type Day struct {
+	Date     string  `json:"date"` // YYYY-MM-DD, local time
+	Segments int     `json:"segments"`
+	Seconds  float64 `json:"seconds"`
+	Bytes    int64   `json:"size"`
+}
+
+type Catalog struct {
+	db  *sql.DB
+	log *slog.Logger
+	bus *events.Bus
+	now func() time.Time
+}
+
+// Open opens (or creates) the catalog database at path. If the file exists
+// but can't be read, it is moved aside and a new one is started, since the
+// catalog can always be rebuilt from the recordings.
+func Open(path string, log *slog.Logger, bus *events.Bus) (*Catalog, error) {
+	c, err := open(path, log, bus)
+	if err == nil {
+		return c, nil
+	}
+	if errors.Is(err, errNewerSchema) {
+		return nil, fmt.Errorf("%w; update Sloop, or delete %s to rebuild it from the recordings", err, path)
+	}
+	if _, statErr := os.Stat(path); statErr != nil {
+		return nil, err
+	}
+	broken := path + ".broken-" + time.Now().Format("20060102-150405")
+	log.Warn("recordings database is unreadable; starting a new one", "err", err, "moved_to", broken)
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		os.Rename(path+suffix, broken+suffix)
+	}
+	return open(path, log, bus)
+}
+
+func open(path string, log *slog.Logger, bus *events.Bus) (*Catalog, error) {
+	// WAL lets the web server read while the indexer writes; busy_timeout
+	// waits briefly instead of failing when the database is locked.
+	dsn := "file:" + filepath.ToSlash(path) + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	c := &Catalog{db: db, log: log, bus: bus, now: time.Now}
+	if err := c.migrate(); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("recordings database %s: %w", path, err)
+	}
+	return c, nil
+}
+
+func (c *Catalog) migrate() error {
+	var version int
+	if err := c.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	if version > schemaVersion {
+		return fmt.Errorf("%w (schema %d, this one knows %d)", errNewerSchema, version, schemaVersion)
+	}
+	for v := version; v < schemaVersion; v++ {
+		tx, err := c.db.Begin()
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(migrations[v]); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("migrate to schema %d: %w", v+1, err)
+		}
+		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", v+1)); err != nil {
+			tx.Rollback()
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *Catalog) Close() error { return c.db.Close() }
+
+// SegmentLength tells Sync how long each camera's segments are, so it can
+// tell a finished segment from the one still being written.
+type SegmentLength func(camera string) time.Duration
+
+// Sync makes the catalog match the folders under root: it adds finished
+// segments it doesn't know, updates ones whose size changed, and removes
+// rows whose file is gone. It returns how many segments it added.
+func (c *Catalog) Sync(ctx context.Context, root string, segLen SegmentLength) (int, error) {
+	dirs, err := os.ReadDir(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	added := 0
+	onDisk := map[string]bool{}
+	for _, d := range dirs {
+		if !d.IsDir() {
+			continue
+		}
+		onDisk[d.Name()] = true
+		n, err := c.syncCamera(ctx, root, d.Name(), segLen(d.Name()))
+		if err != nil {
+			return added, fmt.Errorf("camera %s: %w", d.Name(), err)
+		}
+		added += n
+	}
+	// Folders removed entirely (by hand): drop their rows too.
+	rows, err := c.db.QueryContext(ctx, "SELECT DISTINCT camera FROM segments")
+	if err != nil {
+		return added, err
+	}
+	var gone []string
+	for rows.Next() {
+		var cam string
+		if rows.Scan(&cam) == nil && !onDisk[cam] {
+			gone = append(gone, cam)
+		}
+	}
+	rows.Close()
+	for _, cam := range gone {
+		if _, err := c.db.ExecContext(ctx, "DELETE FROM segments WHERE camera = ?", cam); err != nil {
+			return added, err
+		}
+	}
+	return added, nil
+}
+
+type known struct {
+	bytes int64
+	endMs int64
+}
+
+func (c *Catalog) syncCamera(ctx context.Context, root, camera string, segLen time.Duration) (int, error) {
+	disk, err := record.List(filepath.Join(root, camera))
+	if err != nil {
+		return 0, err
+	}
+	have := map[string]known{}
+	rows, err := c.db.QueryContext(ctx, "SELECT file, bytes, end_ms FROM segments WHERE camera = ?", camera)
+	if err != nil {
+		return 0, err
+	}
+	for rows.Next() {
+		var f string
+		var k known
+		if err := rows.Scan(&f, &k.bytes, &k.endMs); err == nil {
+			have[f] = k
+		}
+	}
+	rows.Close()
+
+	// A segment counts as finished once its file hasn't been written for a
+	// whole segment length plus some slack. That rules out the file ffmpeg
+	// is writing now, but still picks up the last file of a camera that
+	// stopped recording.
+	cutoff := c.now().Add(-(segLen + 30*time.Second))
+
+	tx, err := c.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+
+	var added []Segment
+	for _, s := range disk {
+		k, ok := have[s.File]
+		delete(have, s.File)
+		if s.Modified.After(cutoff) {
+			continue
+		}
+		seg := Segment{Camera: camera, File: s.File, Start: s.Start, End: s.Modified, Bytes: s.Size}
+		if seg.End.Before(seg.Start) {
+			seg.End = seg.Start
+		}
+		if ok && k.bytes == seg.Bytes && k.endMs == seg.End.UnixMilli() {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO segments (camera, file, start_ms, end_ms, bytes) VALUES (?, ?, ?, ?, ?)
+			 ON CONFLICT (camera, file) DO UPDATE SET end_ms = excluded.end_ms, bytes = excluded.bytes`,
+			camera, seg.File, seg.Start.UnixMilli(), seg.End.UnixMilli(), seg.Bytes); err != nil {
+			return 0, err
+		}
+		if !ok {
+			added = append(added, seg)
+		}
+	}
+	// What's left in have is no longer on disk.
+	for f := range have {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM segments WHERE camera = ? AND file = ?", camera, f); err != nil {
+			return 0, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	for _, seg := range added {
+		c.bus.Publish(events.Event{Type: events.RecordingAdded, Camera: camera, Data: seg})
+	}
+	return len(added), nil
+}
+
+// Remove drops segments right away, for example after the storage janitor
+// deleted their files, instead of waiting for the next Sync.
+func (c *Catalog) Remove(ctx context.Context, refs []record.SegmentRef) error {
+	tx, err := c.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, r := range refs {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM segments WHERE camera = ? AND file = ?", r.Camera, r.File); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// List returns a camera's segments that overlap [from, to), newest first.
+// A zero from or to leaves that side open; limit <= 0 means no limit.
+func (c *Catalog) List(ctx context.Context, camera string, from, to time.Time, limit int) ([]Segment, error) {
+	q := "SELECT file, start_ms, end_ms, bytes FROM segments WHERE camera = ?"
+	args := []any{camera}
+	if !from.IsZero() {
+		q += " AND end_ms > ?"
+		args = append(args, from.UnixMilli())
+	}
+	if !to.IsZero() {
+		q += " AND start_ms < ?"
+		args = append(args, to.UnixMilli())
+	}
+	q += " ORDER BY start_ms DESC"
+	if limit > 0 {
+		q += " LIMIT ?"
+		args = append(args, limit)
+	}
+	rows, err := c.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Segment{}
+	for rows.Next() {
+		var s Segment
+		var startMs, endMs int64
+		if err := rows.Scan(&s.File, &startMs, &endMs, &s.Bytes); err != nil {
+			return nil, err
+		}
+		s.Camera = camera
+		s.Start, s.End = time.UnixMilli(startMs), time.UnixMilli(endMs)
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// Days summarizes a camera's recordings per local calendar day, newest
+// first. A segment counts toward the day it started on.
+func (c *Catalog) Days(ctx context.Context, camera string) ([]Day, error) {
+	rows, err := c.db.QueryContext(ctx,
+		"SELECT start_ms, end_ms, bytes FROM segments WHERE camera = ? ORDER BY start_ms DESC", camera)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	// Grouping in Go instead of SQL keeps the day boundaries in the
+	// computer's time zone, including daylight saving changes.
+	out := []Day{}
+	for rows.Next() {
+		var startMs, endMs, bytes int64
+		if err := rows.Scan(&startMs, &endMs, &bytes); err != nil {
+			return nil, err
+		}
+		date := time.UnixMilli(startMs).Format("2006-01-02")
+		if len(out) == 0 || out[len(out)-1].Date != date {
+			out = append(out, Day{Date: date})
+		}
+		d := &out[len(out)-1]
+		d.Segments++
+		d.Seconds += float64(endMs-startMs) / 1000
+		d.Bytes += bytes
+	}
+	return out, rows.Err()
+}
+
+// Run syncs every interval and removes segments as soon as the storage
+// janitor reports deleting them, until ctx is canceled. It needs the
+// catalog to have a bus.
+func (c *Catalog) Run(ctx context.Context, root string, segLen SegmentLength, interval time.Duration) {
+	sub := c.bus.Subscribe(64)
+	defer func() { sub.Close() }() // sub is replaced if it falls behind
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if _, err := c.Sync(ctx, root, segLen); err != nil && ctx.Err() == nil {
+				c.log.Error("updating the recordings database failed", "err", err)
+			}
+		case e, ok := <-sub.C():
+			if !ok {
+				// Fell behind on events; the next Sync catches up.
+				sub = c.bus.Subscribe(64)
+				continue
+			}
+			if d, isDeleted := e.Data.(record.DeletedData); isDeleted && e.Type == events.StorageDeleted {
+				if err := c.Remove(ctx, d.Files); err != nil && ctx.Err() == nil {
+					c.log.Error("removing deleted recordings from the database failed", "err", err)
+				}
+			}
+		}
+	}
+}
