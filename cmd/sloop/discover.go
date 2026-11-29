@@ -21,7 +21,7 @@ const exitNeedsLogin = 3
 // don't show up in the process list.
 func runDiscover(args []string) int {
 	fs := flag.NewFlagSet("discover", flag.ExitOnError)
-	port := fs.Int("port", 8080, "port the IP Webcam app listens on")
+	port := fs.Int("port", 8080, "port the IP Webcam app listens on (Sloop Camera always uses 8554)")
 	write := fs.String("write", "", "write a config file with the cameras found")
 	force := fs.Bool("force", false, "overwrite the -write file if it exists")
 	fs.Parse(args)
@@ -42,14 +42,17 @@ func runDiscover(args []string) int {
 	for i, s := range subnets {
 		names[i] = s.String()
 	}
-	fmt.Fprintf(os.Stderr, "Looking for IP Webcam on port %d in %s...\n", *port, strings.Join(names, ", "))
+	apps := []discover.App{discover.SloopCamera, discover.IPWebcam(*port)}
+	fmt.Fprintf(os.Stderr, "Looking for Sloop Camera (port %d) and IP Webcam (port %d) in %s...\n",
+		apps[0].Port, apps[1].Port, strings.Join(names, ", "))
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	found := discover.Scan(ctx, subnets, *port)
+	found := discover.Scan(ctx, subnets, apps)
 	if len(found) == 0 {
-		fmt.Fprintln(os.Stderr, "No cameras found. On the phone, open IP Webcam and tap \"Start server\",")
-		fmt.Fprintln(os.Stderr, "and make sure the phone is on the same Wi-Fi as this computer.")
+		fmt.Fprintln(os.Stderr, "No cameras found. On the phone, open Sloop Camera and tap \"Start streaming\"")
+		fmt.Fprintln(os.Stderr, "(or IP Webcam and \"Start server\"), and make sure the phone is on the same")
+		fmt.Fprintln(os.Stderr, "Wi-Fi as this computer.")
 		return 1
 	}
 
@@ -62,7 +65,7 @@ func runDiscover(args []string) int {
 			note = " (login required)"
 			needLogin = needLogin || user == ""
 		}
-		fmt.Fprintf(os.Stderr, "Found IP Webcam at %s%s\n", cam.IP, note)
+		fmt.Fprintf(os.Stderr, "Found %s at %s%s\n", cam.App.Name, cam.IP, note)
 		if cam.NeedsLogin {
 			urls = append(urls, cam.URL(user, pass))
 		} else {

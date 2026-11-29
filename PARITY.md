@@ -264,7 +264,7 @@ of memory, which is what Sloop avoids.
 | Feature | Frigate | Sloop | Plan |
 |---|---|---|---|
 | Runs without Docker | ❌ (Docker or Home Assistant app) | ➕ (single binary, native on Windows) | |
-| Find cameras on the network | ❌ (wizard probes an IP you enter) | ➕ (`sloop discover` finds IP Webcam phones) | Later (ONVIF discovery for real cameras) |
+| Find cameras on the network | ❌ (wizard probes an IP you enter) | ➕ (`sloop discover` finds Sloop Camera and IP Webcam phones) | Later (ONVIF discovery for real cameras) |
 | One-command start | ❌ | ➕ (`start.ps1`) | |
 | Profiles and config overrides | ✅ | ❌ | Skip for now |
 | Apply config changes without a restart | 🟡 (`_config_set_in_memory`, profiles) | ❌ | Later 📴 |

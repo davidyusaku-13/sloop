@@ -1,8 +1,9 @@
 // Package discover finds phone cameras on the local network.
 //
-// It currently looks for the Android IP Webcam app: it scans the /24 subnet of
-// each local network adapter for an open port (8080 by default), then asks
-// each open port for IP Webcam's RTSP stream.
+// It knows two Android apps: Sloop Camera (this repository's app, in
+// android/) and IP Webcam. It scans the /24 subnet of each local network
+// adapter for each app's port, then asks each open port for the app's RTSP
+// stream.
 package discover
 
 import (
@@ -11,6 +12,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"net/textproto"
 	"net/url"
 	"slices"
 	"strconv"
@@ -19,8 +21,23 @@ import (
 	"time"
 )
 
-// StreamPath is the RTSP path IP Webcam serves (H.264 video, Opus audio).
-const StreamPath = "/h264_opus.sdp"
+// App is a camera app that discovery knows how to recognize.
+type App struct {
+	Name string
+	Port int
+	Path string
+	// Server, when set, must appear in the RTSP Server header. It tells the
+	// app apart from any other RTSP server on the same port.
+	Server string
+}
+
+// SloopCamera is the Android app in android/.
+var SloopCamera = App{Name: "Sloop Camera", Port: 8554, Path: "/camera", Server: "Sloop Camera"}
+
+// IPWebcam is the IP Webcam app (H.264 video, Opus audio) on port.
+func IPWebcam(port int) App {
+	return App{Name: "IP Webcam", Port: port, Path: "/h264_opus.sdp"}
+}
 
 const (
 	dialTimeout = 400 * time.Millisecond
@@ -29,16 +46,16 @@ const (
 )
 
 type Camera struct {
-	IP string
+	IP  string
+	App App
 	// NeedsLogin is true when the app has a username and password set.
 	NeedsLogin bool
-	Port       int
 }
 
 // URL returns the camera's RTSP URL, with credentials when given. Special
 // characters in the credentials are escaped.
 func (c Camera) URL(user, pass string) string {
-	u := url.URL{Scheme: "rtsp", Host: net.JoinHostPort(c.IP, strconv.Itoa(c.Port)), Path: StreamPath}
+	u := url.URL{Scheme: "rtsp", Host: net.JoinHostPort(c.IP, strconv.Itoa(c.App.Port)), Path: c.App.Path}
 	if user != "" {
 		u.User = url.UserPassword(user, pass)
 	}
@@ -85,23 +102,34 @@ func Subnets() ([]netip.Prefix, error) {
 	return out, nil
 }
 
-// Scan probes every host in subnets on port and returns the IP Webcam
-// cameras it finds, sorted by IP.
-func Scan(ctx context.Context, subnets []netip.Prefix, port int) []Camera {
-	hosts := make(chan netip.Addr)
+// Scan probes every host in subnets for each of apps and returns the
+// cameras it finds, sorted by IP. A phone that answers as more than one app
+// is listed once, as the earliest of apps.
+func Scan(ctx context.Context, subnets []netip.Prefix, apps []App) []Camera {
+	type job struct {
+		ip  netip.Addr
+		app int
+	}
+	jobs := make(chan job)
 	var (
 		mu    sync.Mutex
-		found []Camera
+		found = make(map[netip.Addr]Camera)
+		which = make(map[netip.Addr]int) // index into apps
 		wg    sync.WaitGroup
 	)
 	for range workers {
 		wg.Go(func() {
-			for ip := range hosts {
-				if cam, ok := probe(ctx, ip, port); ok {
-					mu.Lock()
-					found = append(found, cam)
-					mu.Unlock()
+			for j := range jobs {
+				cam, ok := probe(ctx, j.ip, apps[j.app])
+				if !ok {
+					continue
 				}
+				mu.Lock()
+				if prev, seen := which[j.ip]; !seen || j.app < prev {
+					which[j.ip] = j.app
+					found[j.ip] = cam
+				}
+				mu.Unlock()
 			}
 		})
 	}
@@ -111,27 +139,33 @@ feed:
 			if isBroadcast(ip, prefix) {
 				break
 			}
-			select {
-			case hosts <- ip:
-			case <-ctx.Done():
-				break feed
+			for i := range apps {
+				select {
+				case jobs <- job{ip, i}:
+				case <-ctx.Done():
+					break feed
+				}
 			}
 		}
 	}
-	close(hosts)
+	close(jobs)
 	wg.Wait()
-	slices.SortFunc(found, func(a, b Camera) int {
+	out := make([]Camera, 0, len(found))
+	for _, cam := range found {
+		out = append(out, cam)
+	}
+	slices.SortFunc(out, func(a, b Camera) int {
 		return netip.MustParseAddr(a.IP).Compare(netip.MustParseAddr(b.IP))
 	})
-	return found
+	return out
 }
 
 func isBroadcast(ip netip.Addr, prefix netip.Prefix) bool {
 	return !prefix.Contains(ip.Next())
 }
 
-func probe(ctx context.Context, ip netip.Addr, port int) (Camera, bool) {
-	addr := netip.AddrPortFrom(ip, uint16(port)).String()
+func probe(ctx context.Context, ip netip.Addr, app App) (Camera, bool) {
+	addr := netip.AddrPortFrom(ip, uint16(app.Port)).String()
 	d := net.Dialer{Timeout: dialTimeout}
 	conn, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
@@ -139,11 +173,14 @@ func probe(ctx context.Context, ip netip.Addr, port int) (Camera, bool) {
 	}
 	defer conn.Close()
 
-	status, err := rtspDescribe(conn, fmt.Sprintf("rtsp://%s%s", addr, StreamPath))
+	status, server, err := rtspDescribe(conn, fmt.Sprintf("rtsp://%s%s", addr, app.Path))
 	if err != nil {
 		return Camera{}, false
 	}
-	cam := Camera{IP: ip.String(), Port: port}
+	if app.Server != "" && !strings.Contains(server, app.Server) {
+		return Camera{}, false
+	}
+	cam := Camera{IP: ip.String(), App: app}
 	switch status {
 	case 200:
 		return cam, true
@@ -154,18 +191,26 @@ func probe(ctx context.Context, ip netip.Addr, port int) (Camera, bool) {
 	return Camera{}, false
 }
 
-// rtspDescribe sends an RTSP DESCRIBE request and returns the status code.
-func rtspDescribe(conn net.Conn, url string) (int, error) {
+// rtspDescribe sends an RTSP DESCRIBE request and returns the status code
+// and the Server header.
+func rtspDescribe(conn net.Conn, url string) (int, string, error) {
 	conn.SetDeadline(time.Now().Add(rtspTimeout))
 	req := "DESCRIBE " + url + " RTSP/1.0\r\nCSeq: 1\r\nAccept: application/sdp\r\nUser-Agent: sloop\r\n\r\n"
 	if _, err := conn.Write([]byte(req)); err != nil {
-		return 0, err
+		return 0, "", err
 	}
-	line, err := bufio.NewReader(conn).ReadString('\n')
+	r := textproto.NewReader(bufio.NewReader(conn))
+	line, err := r.ReadLine()
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
-	return parseStatus(line)
+	code, err := parseStatus(line)
+	if err != nil {
+		return 0, "", err
+	}
+	// A broken header block only means there's no Server header to check.
+	header, _ := r.ReadMIMEHeader()
+	return code, header.Get("Server"), nil
 }
 
 func parseStatus(line string) (int, error) {

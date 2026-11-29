@@ -24,8 +24,10 @@ You need [ffmpeg](https://ffmpeg.org/) on your PATH (on Windows:
 - **Build from source** with [Go](https://go.dev/dl/) 1.26+: clone this
   repository, and `start.ps1` builds Sloop for you.
 
-To use an Android phone as a camera, install IP Webcam, tap **Start server**,
-and keep the phone on the same Wi-Fi as your computer. Then run:
+To use an Android phone as a camera, start
+[Sloop Camera](#sloop-camera-android-app) (tap **Start streaming**) or IP
+Webcam (tap **Start server**), and keep the phone on the same Wi-Fi as your
+computer. Then run:
 
 ```powershell
 .\start.ps1
@@ -62,11 +64,12 @@ cd android
 .\gradlew.bat installDebug
 ```
 
-Open Sloop Camera, tap **Start streaming**, and set the camera's URL in
-`sloop.yml` to the address the app shows, such as
-`rtsp://192.168.1.4:8554/camera`. `sloop discover` doesn't find the app
-yet. Only one app can use the camera, so stop IP Webcam first. The stream
-has no password yet: anyone on your Wi-Fi can watch it.
+Open Sloop Camera and tap **Start streaming**. `start.ps1` and
+`sloop discover` find it on port 8554. If a phone runs both apps, Sloop
+Camera is picked. You can also set the address the app shows, such as
+`rtsp://192.168.1.4:8554/camera`, as the camera's URL in `sloop.yml`. Only
+one app can use the camera, so stop IP Webcam first. The stream has no
+password yet: anyone on your Wi-Fi can watch it.
 
 ## Storage
 
@@ -165,7 +168,7 @@ use Frigate.
 | `cmd/sloop/` | The `sloop` command |
 | `internal/config/` | Loads and validates `sloop.yml` |
 | `internal/camera/` | Runs ffmpeg per camera, restarts it when the stream drops or stalls |
-| `internal/discover/` | Finds IP Webcam phones on the local network |
+| `internal/discover/` | Finds Sloop Camera and IP Webcam phones on the local network |
 | `internal/live/` | Splits the MJPEG preview into frames and shares them with viewers |
 | `internal/record/` | Lists recordings and deletes old ones |
 | `internal/web/` | HTTP API, live view, and the web page |
