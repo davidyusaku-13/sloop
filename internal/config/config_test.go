@@ -137,3 +137,48 @@ func TestMotionFPSCannotExceedLiveFPS(t *testing.T) {
 		t.Fatalf("got %v, want a motion.fps error", err)
 	}
 }
+
+func TestMotionMasks(t *testing.T) {
+	cfg, err := Parse([]byte(`cameras:
+  phone:
+    url: rtsp://x
+    motion:
+      mask:
+        monitor:
+          friendly_name: The monitor
+          coordinates: 0.5,0.25,0.7,0.25,0.7,0.5,0.5,0.5
+        corners:
+          coordinates:
+            - 0,0,0.1,0,0,0.1
+            - 1,1,0.9,1,1,0.9
+        off:
+          enabled: false
+          coordinates: 0,0,1,0,1,1
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := cfg.Cameras["phone"].Motion
+	if got := len(m.Mask["monitor"].Coordinates[0]); got != 4 {
+		t.Errorf("monitor has %d points, want 4", got)
+	}
+	// corners has 2 polygons, monitor 1; off is disabled.
+	if got := len(m.ActiveMasks()); got != 3 {
+		t.Errorf("ActiveMasks() has %d polygons, want 3", got)
+	}
+
+	for _, bad := range []string{
+		"0.5,0.5,0.6,0.6",     // two points
+		"0.5,0.5,0.6,0.6,0.7", // odd count
+		"0,0,1.5,0,1,1",       // over 1: pixels, not shares
+		"0,0,a,0,1,1",         // not a number
+	} {
+		_, err := Parse([]byte("cameras:\n  phone:\n    url: rtsp://x\n    motion:\n      mask:\n        m:\n          coordinates: " + bad + "\n"))
+		if err == nil {
+			t.Errorf("coordinates %q: no error", bad)
+		}
+	}
+	if _, err := Parse([]byte("cameras:\n  phone:\n    url: rtsp://x\n    motion:\n      mask:\n        m: {}\n")); err == nil || !strings.Contains(err.Error(), "needs coordinates") {
+		t.Errorf("empty mask: got %v", err)
+	}
+}

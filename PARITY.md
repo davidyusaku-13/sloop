@@ -24,7 +24,7 @@ spotting motion cheaply and running AI detection only where it happens.
 | Area | Sloop | Plan |
 |---|---|---|
 | Camera input | 🟡 | Next / Later |
-| Motion detection | 🟡 | Next (masks) |
+| Motion detection | ✅ | |
 | Object detection | ❌ | **Next** |
 | Object tracking, zones, masks | ❌ | Next / Later |
 | Recording | 🟡 | Next |
@@ -71,7 +71,7 @@ Frigate: [frigate/motion](FUNCTIONS.md#frigatemotion) (10)
 | Motion on and off, with an off delay | ✅ (`mqtt_off_delay`) | ✅ (`motion.start` and `motion.end` events, `off_delay`) | |
 | Motion periods saved and shown on recordings | ✅ (per segment `motion` count) | ✅ (periods in the catalog; segments marked in the UI) | |
 | Skip frames where too much changed (`skip_motion_threshold`) | ✅ (off by default) | ❌ | Later |
-| Motion masks | ✅ | ❌ | Next |
+| Motion masks | ✅ | ✅ (Frigate's relative coordinates; drawn on the Masks page) | |
 
 Unlike Frigate, Sloop ignores boxes while the detector calibrates, and seeds
 the contrast history from the first frame instead of 0-255, so a camera
@@ -308,7 +308,7 @@ real or fake.
 ## Suggested order
 
 1. ~~**Motion detection:** port `frigate/motion`, run it on the preview
-   frames, and mark segments that contain motion.~~ Done; masks remain.
+   frames, and mark segments that contain motion.~~ Done, with masks.
    Next: keep only segments with motion.
 2. ~~**Storage safety:** delete the oldest recordings when the disk is nearly
    full, and retain per camera.~~ Done.

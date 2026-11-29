@@ -8,6 +8,8 @@ import (
 	"os"
 	"regexp"
 	"sort"
+	"strconv"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -116,6 +118,96 @@ type Motion struct {
 	ImproveContrast    *bool   `yaml:"improve_contrast"`
 	// OffDelay is how many seconds without motion end a motion period.
 	OffDelay int `yaml:"off_delay"`
+	// Mask hides areas from motion detection, by name, in Frigate's format.
+	Mask map[string]*MotionMask `yaml:"mask"`
+}
+
+// MotionMask is one named mask: one or more polygons in which motion is
+// ignored.
+type MotionMask struct {
+	FriendlyName string `yaml:"friendly_name"`
+	Enabled      *bool  `yaml:"enabled"`
+	// Coordinates are polygons as "x1,y1,x2,y2,..." strings, each value a
+	// share of the frame's width or height (0 to 1), like Frigate's. YAML
+	// may give one string or a list of them.
+	Coordinates Polygons `yaml:"coordinates"`
+}
+
+func (m MotionMask) IsEnabled() bool { return m.Enabled == nil || *m.Enabled }
+
+// Point is a position as a share of the frame's width and height.
+type Point struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+}
+
+// Polygons is a list of polygons, read from one coordinates string or a list.
+type Polygons [][]Point
+
+func (p *Polygons) UnmarshalYAML(n *yaml.Node) error {
+	var list []string
+	if n.Kind == yaml.SequenceNode {
+		if err := n.Decode(&list); err != nil {
+			return err
+		}
+	} else {
+		var one string
+		if err := n.Decode(&one); err != nil {
+			return err
+		}
+		list = []string{one}
+	}
+	*p = nil
+	for _, s := range list {
+		poly, err := ParsePolygon(s)
+		if err != nil {
+			return fmt.Errorf("line %d: %w", n.Line, err)
+		}
+		*p = append(*p, poly)
+	}
+	return nil
+}
+
+// ParsePolygon reads "x1,y1,x2,y2,..." with at least three points, each
+// value from 0 to 1.
+func ParsePolygon(s string) ([]Point, error) {
+	fields := strings.Split(s, ",")
+	if len(fields)%2 != 0 || len(fields) < 6 {
+		return nil, fmt.Errorf("coordinates %q: need x,y pairs for at least 3 points", s)
+	}
+	poly := make([]Point, 0, len(fields)/2)
+	for i := 0; i < len(fields); i += 2 {
+		x, err1 := strconv.ParseFloat(strings.TrimSpace(fields[i]), 64)
+		y, err2 := strconv.ParseFloat(strings.TrimSpace(fields[i+1]), 64)
+		if err1 != nil || err2 != nil {
+			return nil, fmt.Errorf("coordinates %q: %q,%q isn't a number pair", s, fields[i], fields[i+1])
+		}
+		if x < 0 || x > 1 || y < 0 || y > 1 {
+			return nil, fmt.Errorf("coordinates %q: values must be from 0 to 1 (shares of the frame), got %g,%g", s, x, y)
+		}
+		poly = append(poly, Point{x, y})
+	}
+	return poly, nil
+}
+
+// ActiveMasks returns the polygons of the enabled masks.
+func (m Motion) ActiveMasks() [][]Point {
+	var out [][]Point
+	for _, name := range sortedKeys(m.Mask) {
+		if mk := m.Mask[name]; mk != nil && mk.IsEnabled() {
+			out = append(out, mk.Coordinates...)
+		}
+	}
+	return out
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 func (m Motion) IsEnabled() bool        { return m.Enabled == nil || *m.Enabled }
@@ -262,6 +354,11 @@ func (c *Config) validate() error {
 			errs = append(errs, fmt.Errorf("camera %q: motion.lightning_threshold must be between 0 and 1", cam.Name))
 		case m.OffDelay < 1:
 			errs = append(errs, fmt.Errorf("camera %q: motion.off_delay must be at least 1 second", cam.Name))
+		}
+		for _, name := range sortedKeys(m.Mask) {
+			if mk := m.Mask[name]; mk == nil || len(mk.Coordinates) == 0 {
+				errs = append(errs, fmt.Errorf("camera %q: motion.mask.%s needs coordinates", cam.Name, name))
+			}
 		}
 	}
 	return errors.Join(errs...)

@@ -3,7 +3,11 @@
 // in plain Go instead of OpenCV and NumPy.
 package motion
 
-import "math"
+import (
+	"math"
+
+	"github.com/davidyusaku-13/sloop/internal/config"
+)
 
 // Box is an area with motion, in pixels of the frame given to Detect.
 type Box struct {
@@ -18,6 +22,8 @@ type Settings struct {
 	FrameAlpha         float64
 	LightningThreshold float64
 	ImproveContrast    bool
+	// Masks are polygons, in shares of the frame, where motion is ignored.
+	Masks [][]config.Point
 }
 
 const (
@@ -48,6 +54,9 @@ type Detector struct {
 	contrastIndex  int
 	contrastSeeded bool
 
+	// masked lists the pixels of the scaled-down frame that masks cover.
+	masked []int
+
 	// scratch buffers, reused between frames
 	small, blurred, tmp, thresh, dilated []uint8
 	labels                               []int32
@@ -72,8 +81,69 @@ func NewDetector(s Settings, srcW, srcH int) *Detector {
 	for i := range d.contrast {
 		d.contrast[i] = [2]uint8{0, 255}
 	}
+	d.masked = maskedPixels(s.Masks, srcW, srcH, w, h)
 	d.calibrating = true
 	return d
+}
+
+// maskedPixels returns the indexes of the w by h pixels that masks cover
+// entirely. Like Frigate, it fills the polygons at the source size and
+// shrinks that with area averaging (cv2.INTER_AREA), so a pixel only
+// partly covered stays in.
+func maskedPixels(masks [][]config.Point, srcW, srcH, w, h int) []int {
+	if len(masks) == 0 {
+		return nil
+	}
+	full := make([]bool, srcW*srcH)
+	for _, poly := range masks {
+		fillPolygon(full, srcW, srcH, poly)
+	}
+	sx, sy := float64(srcW)/float64(w), float64(srcH)/float64(h)
+	var out []int
+	for y := range h {
+		y0, y1 := int(float64(y)*sy), min(srcH, int(math.Ceil(float64(y+1)*sy)))
+		for x := range w {
+			x0, x1 := int(float64(x)*sx), min(srcW, int(math.Ceil(float64(x+1)*sx)))
+			all := true
+			for yy := y0; yy < y1 && all; yy++ {
+				for xx := x0; xx < x1; xx++ {
+					if !full[yy*srcW+xx] {
+						all = false
+						break
+					}
+				}
+			}
+			if all {
+				out = append(out, y*w+x)
+			}
+		}
+	}
+	return out
+}
+
+// fillPolygon marks the pixels whose centres are inside poly, with the
+// corners placed at int(share * size) as Frigate's add_mask does.
+func fillPolygon(img []bool, w, h int, poly []config.Point) {
+	xs := make([]float64, len(poly))
+	ys := make([]float64, len(poly))
+	for i, p := range poly {
+		xs[i], ys[i] = float64(int(p.X*float64(w))), float64(int(p.Y*float64(h)))
+	}
+	for py := range h {
+		cy := float64(py) + 0.5
+		for px := range w {
+			cx := float64(px) + 0.5
+			in := false
+			for i, j := 0, len(poly)-1; i < len(poly); j, i = i, i+1 {
+				if (ys[i] > cy) != (ys[j] > cy) && cx < (xs[j]-xs[i])*(cy-ys[i])/(ys[j]-ys[i])+xs[i] {
+					in = !in
+				}
+			}
+			if in {
+				img[py*w+px] = true
+			}
+		}
+	}
 }
 
 // Calibrating reports whether the detector is still learning the scene,
@@ -90,6 +160,11 @@ func (d *Detector) Detect(gray []uint8, stride int) []Box {
 	d.resize(gray, stride)
 	if d.s.ImproveContrast {
 		d.improveContrast()
+	}
+	// Masked pixels are set to 0, which is what the background starts as,
+	// after the contrast stretch, as Frigate does.
+	for _, i := range d.masked {
+		d.small[i] = 0
 	}
 	gaussian3(d.small, d.blurred, d.tmp, d.w, d.h)
 	frame := d.blurred

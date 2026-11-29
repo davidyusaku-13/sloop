@@ -9,12 +9,14 @@ import (
 	"log/slog"
 	"net/http"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"time"
 
 	"github.com/davidyusaku-13/sloop/internal/auth"
 	"github.com/davidyusaku-13/sloop/internal/camera"
 	"github.com/davidyusaku-13/sloop/internal/catalog"
+	"github.com/davidyusaku-13/sloop/internal/config"
 	"github.com/davidyusaku-13/sloop/internal/events"
 	"github.com/davidyusaku-13/sloop/internal/record"
 )
@@ -30,6 +32,9 @@ var usersHTML []byte
 
 //go:embed latency.html
 var latencyHTML []byte
+
+//go:embed masks.html
+var masksHTML []byte
 
 //go:embed style.css
 var styleCSS []byte
@@ -63,6 +68,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /account", page(accountHTML))
 	mux.Handle("GET /users", auth.RequireAdmin(page(usersHTML)))
 	mux.HandleFunc("GET /latency", page(latencyHTML))
+	mux.HandleFunc("GET /masks", page(masksHTML))
 	mux.HandleFunc("GET /style.css", asset("text/css; charset=utf-8", styleCSS))
 	mux.HandleFunc("GET /nav.js", asset("text/javascript; charset=utf-8", navJS))
 	mux.HandleFunc("GET /api/cameras", s.listCameras)
@@ -102,8 +108,16 @@ type cameraStatus struct {
 }
 
 type motionStatus struct {
-	Active bool       `json:"active"`
-	Since  *time.Time `json:"since,omitempty"`
+	Active bool         `json:"active"`
+	Since  *time.Time   `json:"since,omitempty"`
+	Masks  []maskStatus `json:"masks"`
+}
+
+type maskStatus struct {
+	Name         string           `json:"name"`
+	FriendlyName string           `json:"friendly_name,omitempty"`
+	Enabled      bool             `json:"enabled"`
+	Polygons     [][]config.Point `json:"polygons"`
 }
 
 func (s *Server) listCameras(w http.ResponseWriter, _ *http.Request) {
@@ -120,7 +134,19 @@ func (s *Server) cameraStatuses() []cameraStatus {
 		}
 		if c.Motion != nil {
 			active, since := c.Motion.Active()
-			st.Motion = &motionStatus{Active: active}
+			st.Motion = &motionStatus{Active: active, Masks: []maskStatus{}}
+			masks := c.Config.Motion.Mask
+			names := make([]string, 0, len(masks))
+			for name := range masks {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			for _, name := range names {
+				m := masks[name]
+				st.Motion.Masks = append(st.Motion.Masks, maskStatus{
+					Name: name, FriendlyName: m.FriendlyName, Enabled: m.IsEnabled(), Polygons: m.Coordinates,
+				})
+			}
 			if active {
 				st.Motion.Since = &since
 			}

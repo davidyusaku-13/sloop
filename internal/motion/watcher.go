@@ -90,6 +90,7 @@ func (w *Watcher) Run(ctx context.Context) {
 		FrameAlpha:         w.cfg.FrameAlpha,
 		LightningThreshold: w.cfg.LightningThreshold,
 		ImproveContrast:    w.cfg.ImprovesContrast(),
+		Masks:              w.cfg.ActiveMasks(),
 	}
 	var (
 		det     *Detector

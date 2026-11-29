@@ -121,3 +121,42 @@ func TestMotionEndpoint(t *testing.T) {
 		t.Errorf("bad limit: status %d, want 400", res.StatusCode)
 	}
 }
+
+func TestMasksPageAndStatus(t *testing.T) {
+	bus := events.NewBus()
+	on := true
+	cfg := &config.Camera{Name: "phone", URL: "rtsp://x", Motion: config.Motion{
+		FPS: 5, Threshold: 30, ContourArea: 10, FrameHeight: 100, FrameAlpha: 0.01, LightningThreshold: 0.8, OffDelay: 30,
+		Mask: map[string]*config.MotionMask{"monitor": {Enabled: &on, Coordinates: config.Polygons{{{X: 0.5, Y: 0.25}, {X: 0.7, Y: 0.25}, {X: 0.7, Y: 0.5}}}}},
+	}}
+	cam := camera.New(cfg, t.TempDir(), quiet, bus)
+	srv, _, _ := newTestServerWithCatalog(t, bus, cam, t.TempDir())
+
+	res, err := http.Get(srv.URL + "/masks")
+	if err != nil || res.StatusCode != http.StatusOK {
+		t.Fatalf("GET /masks: %v %v", res.StatusCode, err)
+	}
+	res.Body.Close()
+
+	res, err = http.Get(srv.URL + "/api/cameras")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var cams []struct {
+		Motion struct {
+			Masks []struct {
+				Name     string
+				Enabled  bool
+				Polygons [][]struct{ X, Y float64 }
+			}
+		}
+	}
+	if err := json.NewDecoder(res.Body).Decode(&cams); err != nil {
+		t.Fatal(err)
+	}
+	m := cams[0].Motion.Masks
+	if len(m) != 1 || m[0].Name != "monitor" || !m[0].Enabled || len(m[0].Polygons[0]) != 3 || m[0].Polygons[0][1].X != 0.7 {
+		t.Fatalf("masks = %+v", m)
+	}
+}

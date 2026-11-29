@@ -83,7 +83,12 @@ after the last movement.
 It learns the scene first, so motion starts showing about 10 seconds after
 a camera comes online, and again after a sudden change of light, which it
 treats as a new scene rather than motion. Tune it per camera under
-`motion:` in `sloop.yml` (see `sloop.example.yml`). Motion periods are saved
+`motion:` in `sloop.yml` (see `sloop.example.yml`).
+
+To ignore an area, such as a screen or a busy road, draw a mask on the
+**Masks** page: click the corners on the live picture, copy the result into
+`sloop.yml`, and restart Sloop. Masks use Frigate's format, so masks from a
+Frigate config work as they are. Motion periods are saved
 in `recordings/sloop.db` and are lost if that file is deleted.
 
 The API lists them at `/api/cameras/{name}/motion`, with the same `from`,

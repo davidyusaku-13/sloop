@@ -64,3 +64,11 @@ cameras:
       improve_contrast: true
       # Seconds without motion before a motion period ends.
       off_delay: 30
+      # Areas where motion is ignored, such as a screen or a busy road. Draw
+      # them on the Masks page (http://127.0.0.1:5080/masks), which writes
+      # this part for you. Values are shares of the width and height, 0 to 1,
+      # as in Frigate. A mask can list several shapes, and enabled: false
+      # turns one off without deleting it.
+      # mask:
+      #   monitor:
+      #     coordinates: 0.49,0.29,0.65,0.29,0.65,0.5,0.49,0.5

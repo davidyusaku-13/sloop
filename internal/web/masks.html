@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Motion masks - Sloop</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/nav.js"></script>
+<style>
+  .masks { max-width: 1000px; }
+  .stage { position: relative; background: #000; border-radius: 8px; overflow: hidden; cursor: crosshair; user-select: none; }
+  .stage img { display: block; width: 100%; height: auto; }
+  .stage svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .existing { fill: rgb(220 38 38 / 0.35); stroke: #ef4444; stroke-width: 2; vector-effect: non-scaling-stroke; }
+  .existing.off { fill: none; stroke-dasharray: 6 4; }
+  .drawing { fill: rgb(59 130 246 / 0.35); stroke: #60a5fa; stroke-width: 2; vector-effect: non-scaling-stroke; }
+  .drawing.open { fill: none; }
+  .vertex { fill: #fff; stroke: #2563eb; stroke-width: 2; vector-effect: non-scaling-stroke; }
+  .controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+  .controls label { display: grid; gap: 4px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: 13px; color: var(--muted); }
+  .swatch { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: -2px; margin-right: 6px; }
+  textarea { font: 13px/1.5 Consolas, "Courier New", monospace; width: 100%; box-sizing: border-box; min-height: 4.5em;
+             padding: 8px 10px; border: 1px solid var(--field); border-radius: 6px; background: var(--bg); color: var(--fg); }
+  pre { margin: 0; padding: 12px; border-radius: 6px; background: var(--bg); border: 1px solid var(--line); overflow-x: auto;
+        font: 13px/1.5 Consolas, "Courier New", monospace; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; }
+</style>
+</head>
+<body>
+<header>
+  <a class="brand" href="/">Sloop</a>
+  <nav id="nav" aria-label="Main" hidden>
+    <a href="/">Cameras</a>
+    <a href="/users" id="nav-users" hidden>Users</a>
+    <a href="/account">Account</a>
+    <a href="/masks">Masks</a>
+    <a href="/latency">Delay test</a>
+    <span class="who" id="who"></span>
+    <form method="post" action="/logout"><button type="submit">Log out</button></form>
+  </nav>
+</header>
+<main class="page masks">
+  <h1>Motion masks</h1>
+  <p class="hint">Motion inside a mask is ignored, for example a screen, a road, or trees in the wind. Click the
+    picture to place the corners of a mask, then copy the result into <code>sloop.yml</code> and restart Sloop.</p>
+
+  <div class="controls">
+    <label>Camera
+      <select id="cam"></select>
+    </label>
+    <label>Mask name
+      <input id="name" value="mask_1" pattern="[A-Za-z0-9_-]+" autocomplete="off" spellcheck="false">
+    </label>
+  </div>
+  <p class="msg error" id="error" role="alert" hidden></p>
+
+  <div class="stage" id="stage">
+    <img id="live" alt="Live view of the selected camera. Click to add a corner of the mask.">
+    <svg id="overlay" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true"></svg>
+  </div>
+  <div class="legend">
+    <span><span class="swatch" style="background: rgb(220 38 38 / 0.5)"></span>Masks in sloop.yml</span>
+    <span><span class="swatch" style="border: 2px dashed #ef4444"></span>Turned off</span>
+    <span><span class="swatch" style="background: rgb(59 130 246 / 0.5)"></span>The mask you're drawing</span>
+  </div>
+
+  <section class="card">
+    <h2>Your mask</h2>
+    <div class="row">
+      <button type="button" id="undo">Undo last corner</button>
+      <button type="button" id="next">Start another shape</button>
+      <button type="button" class="danger" id="clear">Clear</button>
+    </div>
+    <label>Coordinates, one shape per line (x,y pairs from 0 to 1)
+      <textarea id="coords" spellcheck="false" placeholder="Click the picture, or type e.g. 0.5,0.25,0.7,0.25,0.7,0.5"></textarea>
+    </label>
+    <p class="msg" id="status" role="status"></p>
+    <h2>Add to sloop.yml</h2>
+    <p class="hint" id="where"></p>
+    <pre id="yaml"></pre>
+    <div><button type="button" class="primary" id="copy">Copy</button></div>
+  </section>
+</main>
+<script>
+(async () => {
+  await window.sloopMe;
+  const $ = (id) => document.getElementById(id);
+  const select = $("cam"), live = $("live"), svg = $("overlay"), coords = $("coords");
+  const nameInput = $("name"), yaml = $("yaml"), status = $("status"), error = $("error");
+  let cams = [];
+  // shapes is the mask being drawn: a list of polygons, each a list of [x, y].
+  let shapes = [[]];
+
+  const round = (v) => Math.round(Math.min(1, Math.max(0, v)) * 1000) / 1000;
+  const NS = "http://www.w3.org/2000/svg";
+  const poly = (points, cls) => {
+    const el = document.createElementNS(NS, points.length > 2 ? "polygon" : "polyline");
+    el.setAttribute("points", points.map(([x, y]) => `${x},${y}`).join(" "));
+    el.setAttribute("class", cls);
+    return el;
+  };
+
+  function draw() {
+    svg.replaceChildren();
+    const cam = cams.find((c) => c.name === select.value);
+    for (const m of (cam && cam.motion && cam.motion.masks) || []) {
+      for (const p of m.polygons) svg.append(poly(p.map((pt) => [pt.x, pt.y]), "existing" + (m.enabled ? "" : " off")));
+    }
+    shapes.forEach((s, i) => {
+      if (!s.length) return;
+      const last = i === shapes.length - 1;
+      svg.append(poly(s, "drawing" + (s.length < 3 ? " open" : "")));
+      if (last) {
+        for (const [x, y] of s) {
+          // Circles would stretch with the frame; a tiny square scaled per axis stays visible.
+          const r = document.createElementNS(NS, "rect");
+          const w = 8 / svg.clientWidth, h = 8 / svg.clientHeight;
+          Object.entries({ x: x - w / 2, y: y - h / 2, width: w, height: h, class: "vertex" }).forEach(([k, v]) => r.setAttribute(k, v));
+          svg.append(r);
+        }
+      }
+    });
+  }
+
+  function output() {
+    const done = shapes.filter((s) => s.length >= 3);
+    const name = nameInput.value.trim() || "mask_1";
+    const line = (s) => s.flat().join(",");
+    status.className = "msg";
+    if (shapes.some((s) => s.length > 0 && s.length < 3)) {
+      status.textContent = "A shape needs at least 3 corners.";
+    } else {
+      status.textContent = done.length ? `${done.length} shape${done.length > 1 ? "s" : ""}, ready to copy.` : "Click the picture to place the first corner.";
+    }
+    const coordsYaml = done.length === 1
+      ? `          coordinates: ${line(done[0])}`
+      : `          coordinates:\n${done.map((s) => `            - ${line(s)}`).join("\n")}`;
+    // Only the camera's part: sloop.yml already has cameras: and the camera,
+    // and YAML refuses the same key twice.
+    yaml.textContent = done.length ? `    motion:\n      mask:\n        ${name}:\n${coordsYaml}` : "";
+    const cam = cams.find((c) => c.name === select.value);
+    const hasMasks = cam && cam.motion && cam.motion.masks.length;
+    $("where").textContent = !done.length ? "" :
+      `In sloop.yml, find the camera ${select.value}: under cameras: and paste this below its other settings, ` +
+      `keeping the spaces at the start of each line. Don't add cameras: or ${select.value}: again. ` +
+      (hasMasks
+        ? `This camera already has a mask: section, so copy only the lines from ${name}: down and put them under it.`
+        : `If the camera already has a motion: section, put the lines from mask: down inside it instead.`) +
+      " Then restart Sloop.";
+    $("copy").disabled = !done.length;
+  }
+
+  function fromShapes() {
+    coords.value = shapes.filter((s) => s.length).map((s) => s.flat().join(",")).join("\n");
+    draw();
+    output();
+  }
+
+  coords.addEventListener("input", () => {
+    const lines = coords.value.split("\n").map((l) => l.trim()).filter(Boolean);
+    const parsed = [];
+    for (const l of lines) {
+      const nums = l.split(",").map(Number);
+      if (nums.some((n) => Number.isNaN(n) || n < 0 || n > 1) || nums.length % 2) {
+        status.className = "msg error";
+        status.textContent = `"${l}" must be x,y pairs of numbers from 0 to 1.`;
+        return;
+      }
+      const s = [];
+      for (let i = 0; i < nums.length; i += 2) s.push([nums[i], nums[i + 1]]);
+      parsed.push(s);
+    }
+    shapes = parsed.length ? parsed : [[]];
+    draw();
+    output();
+  });
+
+  $("stage").addEventListener("click", (e) => {
+    const r = live.getBoundingClientRect();
+    if (!r.width) return;
+    shapes[shapes.length - 1].push([round((e.clientX - r.left) / r.width), round((e.clientY - r.top) / r.height)]);
+    fromShapes();
+  });
+  $("undo").addEventListener("click", () => {
+    const s = shapes[shapes.length - 1];
+    if (s.length) s.pop();
+    else if (shapes.length > 1) { shapes.pop(); shapes[shapes.length - 1].pop(); }
+    fromShapes();
+  });
+  $("next").addEventListener("click", () => {
+    if (shapes[shapes.length - 1].length >= 3) shapes.push([]);
+    fromShapes();
+  });
+  $("clear").addEventListener("click", () => { shapes = [[]]; fromShapes(); });
+  nameInput.addEventListener("input", output);
+  $("copy").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(yaml.textContent + "\n");
+      status.className = "msg ok";
+      status.textContent = "Copied. Paste it into sloop.yml as described above, then restart Sloop.";
+    } catch {
+      status.className = "msg error";
+      status.textContent = "The browser didn't allow copying. Select the text above and copy it by hand.";
+    }
+  });
+  window.addEventListener("resize", draw);
+  live.addEventListener("load", draw, { once: false });
+
+  try {
+    cams = await (await fetch("/api/cameras")).json();
+  } catch {
+    cams = [];
+  }
+  if (!cams.length) {
+    error.textContent = "No cameras are set up in sloop.yml.";
+    error.hidden = false;
+    return;
+  }
+  for (const c of cams) select.add(new Option(c.name, c.name));
+  const want = new URLSearchParams(location.search).get("camera");
+  if (want && cams.some((c) => c.name === want)) select.value = want;
+  const watch = () => {
+    live.src = "/live/" + encodeURIComponent(select.value);
+    const cam = cams.find((c) => c.name === select.value);
+    if (!cam.motion) {
+      error.textContent = "Motion detection is off for this camera (motion.enabled: false), so masks have no effect.";
+      error.hidden = false;
+    } else {
+      error.hidden = true;
+    }
+    draw();
+    output();
+  };
+  select.addEventListener("change", watch);
+  watch();
+})();
+</script>
+</body>
+</html>

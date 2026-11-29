@@ -1,6 +1,10 @@
 package motion
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/davidyusaku-13/sloop/internal/config"
+)
 
 const testW, testH = 640, 360
 
@@ -130,5 +134,47 @@ func BenchmarkDetect(b *testing.B) {
 	f := scene(100, 100, 60, 0)
 	for b.Loop() {
 		d.Detect(f, testW)
+	}
+}
+
+func TestMaskHidesMotionInsideIt(t *testing.T) {
+	// Mask the right half of the frame.
+	s := testSettings
+	s.Masks = [][]config.Point{{{X: 0.5, Y: 0}, {X: 1, Y: 0}, {X: 1, Y: 1}, {X: 0.5, Y: 1}}}
+	d := calibratedWith(t, s)
+	for step := range 4 {
+		// A square moving on the right: masked.
+		if boxes := d.Detect(scene(400+step*40, 150, 60, 0), testW); len(boxes) != 0 {
+			t.Fatalf("step %d: motion inside the mask: %v", step, boxes)
+		}
+	}
+	// The same square on the left is still found.
+	found := false
+	for step := range 3 {
+		if len(d.Detect(scene(60+step*40, 150, 60, 0), testW)) > 0 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("no motion outside the mask")
+	}
+}
+
+func TestMaskedPixelsNeedFullCover(t *testing.T) {
+	// 640x360 scales to 177x100: a scaled pixel is about 3.6 source pixels
+	// wide. A mask edge through the middle of one leaves it unmasked.
+	whole := [][]config.Point{{{X: 0, Y: 0}, {X: 1, Y: 0}, {X: 1, Y: 1}, {X: 0, Y: 1}}}
+	if got := len(maskedPixels(whole, 640, 360, 177, 100)); got != 177*100 {
+		t.Errorf("a full-frame mask covers %d pixels, want all %d", got, 177*100)
+	}
+	left := [][]config.Point{{{X: 0, Y: 0}, {X: 0.5, Y: 0}, {X: 0.5, Y: 1}, {X: 0, Y: 1}}}
+	got := maskedPixels(left, 640, 360, 177, 100)
+	// 320 source columns are masked: scaled columns 0-87 lie fully inside
+	// (88 * 640/177 = 318.2), and column 88 reaches 321.4, past the edge.
+	if len(got) != 88*100 {
+		t.Errorf("left half masks %d pixels, want %d", len(got), 88*100)
+	}
+	if maskedPixels(nil, 640, 360, 177, 100) != nil {
+		t.Error("no masks should mask nothing")
 	}
 }
