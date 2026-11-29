@@ -22,11 +22,12 @@ func TestFFmpegArgsRTSPRecording(t *testing.T) {
 	joined := strings.Join(args, " ")
 	for _, want := range []string{
 		"-rtsp_transport tcp",
+		"-fflags +genpts+nobuffer -flags low_delay -i rtsp",
 		"-i rtsp://10.0.0.2:8080/h264_opus.sdp",
 		"-c copy -f segment -segment_time 60",
 		"rec/phone/%Y%m%d-%H%M%S.mp4",
 		"-vf fps=5,scale=640:-2",
-		"-f mjpeg pipe:1",
+		"-f mjpeg -flush_packets 1 pipe:1",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("args missing %q:\n%s", want, joined)

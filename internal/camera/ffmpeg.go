@@ -24,7 +24,14 @@ func ffmpegArgs(cam *config.Camera, recordDir string) []string {
 	} else {
 		args = append(args, "-rw_timeout", ioTimeout)
 	}
-	args = append(args, "-fflags", "+genpts", "-i", cam.URL)
+	// nobuffer skips buffering packets while probing the stream. low_delay
+	// also stops the H.264 decoder from using frame threads, each of which
+	// holds back a frame. Neither changes the recording, which is copied.
+	args = append(args,
+		"-fflags", "+genpts+nobuffer",
+		"-flags", "low_delay",
+		"-i", cam.URL,
+	)
 
 	if cam.Record.IsEnabled() {
 		args = append(args, "-map", "0:v:0")
@@ -50,6 +57,9 @@ func ffmpegArgs(cam *config.Camera, recordDir string) []string {
 		"-c:v", "mjpeg",
 		"-q:v", "7",
 		"-f", "mjpeg",
+		// Write each frame out whole instead of holding its tail until the
+		// next one, 200 ms later at 5 fps.
+		"-flush_packets", "1",
 		"pipe:1",
 	)
 	return args
