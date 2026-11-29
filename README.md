@@ -56,13 +56,22 @@ camera to the screen on a Galaxy A5 (2017), where IP Webcam's H.264 stream
 took 1 to 2 s. It sends 1280x720 at 30 fps and 4 Mbit/s, and keeps
 streaming with the screen off.
 
-There's no download yet. To build and install it with the phone on USB
-(USB debugging on), with the Android SDK installed:
+Download `sloop-camera-<version>.apk` from
+[Releases](https://github.com/davidyusaku-13/sloop/releases) on the phone
+and open it; Android asks once to allow installing apps from your browser.
+Releases are signed with the same key, so a newer one installs over the
+old one and keeps its settings.
+
+To build it yourself instead, with the phone on USB (USB debugging on) and
+the Android SDK installed:
 
 ```powershell
 cd android
 .\gradlew.bat installDebug
 ```
+
+A build of your own is signed with your debug key, so switching between it
+and a release APK means uninstalling first.
 
 Open Sloop Camera and tap **Start streaming**. `start.ps1` and
 `sloop discover` find it on port 8554. If a phone runs both apps, Sloop

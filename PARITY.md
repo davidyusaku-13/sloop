@@ -53,7 +53,7 @@ Frigate: [frigate/camera](FUNCTIONS.md#frigatecamera) (26),
 | Reconnect with backoff when a stream drops | ✅ | ✅ | |
 | Restart a stream that stalls without closing | ✅ (watchdog) | ✅ | |
 | Several inputs per camera with roles (detect, record) | ✅ | ❌ (one input) | Later (Sloop Camera's one stream is fast enough for both) |
-| Phone camera app | ❌ (third-party apps) | ➕ (Sloop Camera in `android/`: low-delay RTSP, recovers when the camera drops) | |
+| Phone camera app | ❌ (third-party apps) | ➕ (Sloop Camera in `android/`: low-delay RTSP, recovers when the camera drops; signed APK in releases) | |
 | Hardware-accelerated decoding (Intel, NVIDIA, AMD, Pi) | ✅ | ❌ | Later |
 | ffmpeg presets per camera brand | ✅ | ❌ | Later |
 | Restream through go2rtc (RTSP, WebRTC) | ✅ | ❌ | Later |
