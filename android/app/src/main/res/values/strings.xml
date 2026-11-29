@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Sloop Camera</string>
+    <string name="channel_name">Streaming</string>
+    <string name="streaming">Streaming to Sloop</string>
+    <string name="start">Start streaming</string>
+    <string name="stop">Stop</string>
+    <string name="waiting">Streaming. No one is watching yet.</string>
+    <string name="stopped">Stopped</string>
+    <string name="stopped_error">Stopped: %1$s</string>
+    <string name="need_camera">Sloop Camera needs the camera permission to stream.</string>
+    <string name="hint">Start streaming, then run "sloop discover" on your PC, or add the address shown here to sloop.yml. Streaming keeps going with the screen off.</string>
+    <plurals name="viewers">
+        <item quantity="one">Streaming to %1$d viewer</item>
+        <item quantity="other">Streaming to %1$d viewers</item>
+    </plurals>
+</resources>

@@ -46,6 +46,28 @@ server, run `.\sloop.exe discover`.
 For other cameras, copy `sloop.example.yml` to `sloop.yml` and set the
 camera's RTSP URL.
 
+## Sloop Camera (Android app)
+
+`android/` holds Sloop Camera, an app that turns an Android phone (8.0 or
+newer) into an RTSP camera. It's built for low delay: about 0.3 s from the
+camera to the screen on a Galaxy A5 (2017), where IP Webcam's H.264 stream
+took 1 to 2 s. It sends 1280x720 at 30 fps and 4 Mbit/s, and keeps
+streaming with the screen off.
+
+There's no download yet. To build and install it with the phone on USB
+(USB debugging on), with the Android SDK installed:
+
+```powershell
+cd android
+.\gradlew.bat installDebug
+```
+
+Open Sloop Camera, tap **Start streaming**, and set the camera's URL in
+`sloop.yml` to the address the app shows, such as
+`rtsp://192.168.1.4:8554/camera`. `sloop discover` doesn't find the app
+yet. Only one app can use the camera, so stop IP Webcam first. The stream
+has no password yet: anyone on your Wi-Fi can watch it.
+
 ## Storage
 
 Sloop checks the recordings folder every minute and deletes, oldest first:
@@ -147,6 +169,7 @@ use Frigate.
 | `internal/live/` | Splits the MJPEG preview into frames and shares them with viewers |
 | `internal/record/` | Lists recordings and deletes old ones |
 | `internal/web/` | HTTP API, live view, and the web page |
+| `android/` | Sloop Camera, the Android camera app (Kotlin) |
 | `_legacy/` | The Frigate source (MIT), kept as a reference while porting |
 | `FUNCTIONS.md` | An index of the functions in `_legacy/`, with one-line descriptions |
 | `LICENSE` | MIT, including Frigate's original copyright notice |
