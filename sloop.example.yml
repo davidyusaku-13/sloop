@@ -52,6 +52,14 @@ cameras:
       # use less CPU.
       fps: 15
       width: 640
+    detect:
+      # Object detection while there's motion (needs ONNX Runtime: release
+      # packages include it, or run "sloop fetch"). Labels are COCO names.
+      enabled: true
+      objects: [person]
+      min_score: 0.6
+      # Seconds after an object was last seen before it counts as gone.
+      off_delay: 10
     motion:
       # Motion detection on the live preview, ported from Frigate. These are
       # the defaults; most cameras only need threshold or contour_area tuned.

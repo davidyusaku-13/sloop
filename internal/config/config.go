@@ -12,14 +12,34 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/davidyusaku-13/sloop/internal/detect"
 )
 
 type Config struct {
-	Server  Server             `yaml:"server"`
-	Auth    Auth               `yaml:"auth"`
-	Storage Storage            `yaml:"storage"`
-	Cameras map[string]*Camera `yaml:"cameras"`
+	Server   Server             `yaml:"server"`
+	Auth     Auth               `yaml:"auth"`
+	Storage  Storage            `yaml:"storage"`
+	Detector Detector           `yaml:"detector"`
+	Cameras  map[string]*Camera `yaml:"cameras"`
 }
+
+// Detector configures the object detection model, shared by all cameras.
+type Detector struct {
+	// Model is the YOLOX ONNX model. The default, models/yolox_nano.onnx,
+	// is downloaded on first use when missing.
+	Model string `yaml:"model"`
+	// InputSize is the model's square input size in pixels.
+	InputSize int `yaml:"input_size"`
+	// Runtime is the ONNX Runtime library. Empty looks next to sloop, then
+	// in lib/ (where "sloop fetch" puts it).
+	Runtime string `yaml:"runtime"`
+	// Threads is how many CPU threads one detection may use.
+	Threads int `yaml:"threads"`
+}
+
+// DefaultModel is the model path Sloop downloads when it's missing.
+const DefaultModel = "models/yolox_nano.onnx"
 
 type Server struct {
 	// Listen is the HTTP address. The default only accepts connections from
@@ -101,7 +121,25 @@ type Camera struct {
 	Record Record `yaml:"record"`
 	Live   Live   `yaml:"live"`
 	Motion Motion `yaml:"motion"`
+	Detect Detect `yaml:"detect"`
 }
+
+// Detect configures object detection for a camera. It runs on the live
+// preview while there's motion.
+type Detect struct {
+	Enabled *bool `yaml:"enabled"`
+	// FPS is how many frames per second are checked while there's motion.
+	FPS int `yaml:"fps"`
+	// Objects lists the labels to report, like Frigate's objects.track.
+	Objects []string `yaml:"objects"`
+	// MinScore is the lowest model score (0 to 1) that counts.
+	MinScore float64 `yaml:"min_score"`
+	// OffDelay is how many seconds after an object was last seen it counts
+	// as gone.
+	OffDelay int `yaml:"off_delay"`
+}
+
+func (d Detect) IsEnabled() bool { return d.Enabled == nil || *d.Enabled }
 
 // Motion configures motion detection, ported from Frigate's
 // ImprovedMotionDetector. The defaults are Frigate's.
@@ -273,6 +311,15 @@ func (c *Config) applyDefaults() {
 		defaultMinFree := 5.0
 		c.Storage.MinFreeGB = &defaultMinFree
 	}
+	if c.Detector.Model == "" {
+		c.Detector.Model = DefaultModel
+	}
+	if c.Detector.InputSize == 0 {
+		c.Detector.InputSize = 416
+	}
+	if c.Detector.Threads == 0 {
+		c.Detector.Threads = 2
+	}
 	for name, cam := range c.Cameras {
 		if cam == nil {
 			cam = &Camera{}
@@ -310,7 +357,30 @@ func (c *Config) applyDefaults() {
 		if m.OffDelay == 0 {
 			m.OffDelay = 30
 		}
+		d := &cam.Detect
+		if d.FPS == 0 {
+			d.FPS = 5
+		}
+		if d.Objects == nil {
+			d.Objects = []string{"person"}
+		}
+		if d.MinScore == 0 {
+			d.MinScore = 0.6
+		}
+		if d.OffDelay == 0 {
+			d.OffDelay = 10
+		}
 	}
+}
+
+// DetectsObjects reports whether any camera has object detection on.
+func (c *Config) DetectsObjects() bool {
+	for _, cam := range c.Cameras {
+		if cam.Detect.IsEnabled() && cam.Motion.IsEnabled() {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Config) validate() error {
@@ -377,6 +447,23 @@ func (c *Config) validate() error {
 		case m.OffDelay < 1:
 			errs = append(errs, fmt.Errorf("camera %q: motion.off_delay must be at least 1 second", cam.Name))
 		}
+		if d := cam.Detect; d.IsEnabled() {
+			switch {
+			case d.FPS < 1 || d.FPS > cam.Live.FPS:
+				errs = append(errs, fmt.Errorf("camera %q: detect.fps must be between 1 and live.fps (%d)", cam.Name, cam.Live.FPS))
+			case d.MinScore <= 0 || d.MinScore >= 1:
+				errs = append(errs, fmt.Errorf("camera %q: detect.min_score must be between 0 and 1", cam.Name))
+			case d.OffDelay < 1:
+				errs = append(errs, fmt.Errorf("camera %q: detect.off_delay must be at least 1 second", cam.Name))
+			case len(d.Objects) == 0:
+				errs = append(errs, fmt.Errorf("camera %q: detect.objects is empty; set detect.enabled: false instead", cam.Name))
+			}
+			for _, label := range d.Objects {
+				if !knownLabels[label] {
+					errs = append(errs, fmt.Errorf("camera %q: detect.objects: unknown label %q (labels look like person, car, dog, cell_phone)", cam.Name, label))
+				}
+			}
+		}
 		for _, name := range sortedKeys(m.Mask) {
 			if mk := m.Mask[name]; mk == nil || len(mk.Coordinates) == 0 {
 				errs = append(errs, fmt.Errorf("camera %q: motion.mask.%s needs coordinates", cam.Name, name))
@@ -434,3 +521,12 @@ func (c *Config) CameraRetainDays() map[string]int {
 	}
 	return out
 }
+
+// knownLabels are the labels the detection model can report.
+var knownLabels = func() map[string]bool {
+	m := map[string]bool{}
+	for _, l := range detect.Labels() {
+		m[l] = true
+	}
+	return m
+}()

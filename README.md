@@ -94,6 +94,19 @@ in `recordings/sloop.db` and are lost if that file is deleted.
 The API lists them at `/api/cameras/{name}/motion`, with the same `from`,
 `to` and `limit` parameters as `/recordings`.
 
+## Object detection
+
+While there's motion, Sloop checks the live preview for objects with
+YOLOX-Nano (Apache-2.0) through Microsoft's ONNX Runtime, about 8 ms a frame
+on a CPU. By default it reports people; list more labels under
+`detect: objects:` per camera (COCO names like `car`, `dog`, `cell_phone`).
+The camera card shows what's in view, and recordings are tagged with it.
+
+Release packages include ONNX Runtime. In a source checkout, `start.ps1`
+offers to download it (184 MB, once), or run `sloop fetch`. The model (4 MB)
+downloads on first use. Without them Sloop runs as before, without object
+detection. The API lists object periods at `/api/cameras/{name}/objects`.
+
 ## Storage
 
 Sloop checks the recordings folder every minute and deletes, oldest first:

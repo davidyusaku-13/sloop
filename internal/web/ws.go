@@ -35,6 +35,8 @@ var wsEvents = map[string]bool{
 	events.RecordingAdded:   true,
 	events.MotionStart:      true,
 	events.MotionEnd:        true,
+	events.ObjectStart:      true,
+	events.ObjectEnd:        true,
 }
 
 var adminEvents = map[string]bool{

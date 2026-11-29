@@ -25,7 +25,7 @@ spotting motion cheaply and running AI detection only where it happens.
 |---|---|---|
 | Camera input | 🟡 | Next / Later |
 | Motion detection | ✅ | |
-| Object detection | ❌ | **Next** |
+| Object detection | 🟡 | Next (regions, tracking) |
 | Object tracking, zones, masks | ❌ | Next / Later |
 | Recording | 🟡 | Next |
 | Review (alerts and detections) | ❌ | Next |
@@ -86,11 +86,11 @@ Frigate: [frigate/object_detection](FUNCTIONS.md#frigateobject_detection) (24),
 
 | Feature | Frigate | Sloop | Plan |
 |---|---|---|---|
-| Run detection only on areas with motion | ✅ | ❌ | **Next** |
-| CPU detector | ✅ (TFLite) | ❌ | **Next** (ONNX on CPU) |
+| Run detection only on areas with motion | ✅ | 🟡 (only while there's motion, on the whole preview frame; no regions yet) | Next |
+| CPU detector | ✅ (TFLite) | ✅ (YOLOX-Nano through ONNX Runtime, loaded without cgo) | |
 | GPU and accelerator detectors | ✅ (14 plugins: OpenVINO, TensorRT, Coral, ONNX, ROCm, Hailo, RKNN, more) | ❌ | Later (ONNX Runtime with DirectML and CUDA covers most) |
 | Pick models and label maps | ✅ | ❌ | Next |
-| Object filters (min and max size, score) | ✅ | ❌ | Next |
+| Object filters (min and max size, score) | ✅ | 🟡 (`detect.min_score`, labels in `detect.objects`) | Next (sizes) |
 | Detect stationary objects | ✅ | ❌ | Later |
 
 ## Object tracking, zones, masks

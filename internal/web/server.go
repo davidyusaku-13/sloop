@@ -17,6 +17,7 @@ import (
 	"github.com/davidyusaku-13/sloop/internal/camera"
 	"github.com/davidyusaku-13/sloop/internal/catalog"
 	"github.com/davidyusaku-13/sloop/internal/config"
+	"github.com/davidyusaku-13/sloop/internal/detect"
 	"github.com/davidyusaku-13/sloop/internal/events"
 	"github.com/davidyusaku-13/sloop/internal/record"
 )
@@ -75,6 +76,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/cameras/{name}/recordings", s.listRecordings)
 	mux.HandleFunc("GET /api/cameras/{name}/recordings/days", s.recordingDays)
 	mux.HandleFunc("GET /api/cameras/{name}/motion", s.listMotion)
+	mux.HandleFunc("GET /api/cameras/{name}/objects", s.listObjects)
 	mux.HandleFunc("GET /api/storage", s.storage)
 	mux.HandleFunc("GET /api/me", s.me)
 	mux.HandleFunc("GET /api/ws", s.websocket)
@@ -105,6 +107,13 @@ type cameraStatus struct {
 	Recording bool       `json:"recording"`
 	// Motion is null when motion detection is off for the camera.
 	Motion *motionStatus `json:"motion"`
+	// Objects is null when object detection is off or unavailable.
+	Objects *objectStatus `json:"objects"`
+}
+
+type objectStatus struct {
+	Labels []string      `json:"labels"` // what's looked for
+	Seen   []detect.Seen `json:"seen"`   // what's in view now
 }
 
 type motionStatus struct {
@@ -150,6 +159,13 @@ func (s *Server) cameraStatuses() []cameraStatus {
 			if active {
 				st.Motion.Since = &since
 			}
+		}
+		if c.Objects != nil {
+			seen := c.Objects.Seen()
+			if seen == nil {
+				seen = []detect.Seen{}
+			}
+			st.Objects = &objectStatus{Labels: c.Config.Detect.Objects, Seen: seen}
 		}
 		out = append(out, st)
 	}
@@ -200,6 +216,30 @@ func (s *Server) listMotion(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.log.Error("list motion", "camera", c.Config.Name, "err", err)
 		http.Error(w, "cannot list motion", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, periods)
+}
+
+// listObjects returns a camera's object periods, newest first, with the
+// same from, to and limit parameters as listRecordings.
+func (s *Server) listObjects(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.camera(w, r)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	from, err1 := parseTime(q.Get("from"))
+	to, err2 := parseTime(q.Get("to"))
+	limit, err3 := parseLimit(q.Get("limit"))
+	if err := errors.Join(err1, err2, err3); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	periods, err := s.catalog.Objects(r.Context(), c.Config.Name, from, to, limit)
+	if err != nil {
+		s.log.Error("list objects", "camera", c.Config.Name, "err", err)
+		http.Error(w, "cannot list objects", http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, periods)

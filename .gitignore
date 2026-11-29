@@ -13,3 +13,7 @@
 /sloop
 /sloop.exe
 /dist/
+
+# Object detection: ONNX Runtime ("sloop fetch") and downloaded models
+/lib/
+/models/

@@ -34,7 +34,7 @@ function cameraCard(cam) {
   card.innerHTML = `
     <img alt="Live view of ${cam.name}" src="/live/${encodeURIComponent(cam.name)}">
     <div class="bar">
-      <span class="name-wrap"><span class="name"></span><span class="motion" hidden>Motion</span></span>
+      <span class="name-wrap"><span class="name"></span><span class="motion" hidden>Motion</span><span class="labels"></span></span>
       <span class="status" aria-live="polite"></span>
     </div>
     <details><summary>Recordings<span class="usage"></span></summary><ul></ul></details>`;
@@ -43,6 +43,12 @@ function cameraCard(cam) {
     if (e.target.open) loadRecordings(cam.name, card.querySelector("ul"));
   });
   return card;
+}
+
+// labelName turns a model label into words: cell_phone becomes "Cell phone".
+function labelName(label) {
+  const words = label.replace(/_/g, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 function emptyItem(text) {
@@ -77,7 +83,8 @@ async function loadRecordings(name, list) {
     const label = new Date(d.date + "T00:00:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
     day.append(Object.assign(document.createElement("summary"), {
       textContent: `${label}: ${formatDuration(d.seconds)}, ${formatBytes(d.size)}` +
-        (d.motion_segments ? `, motion in ${d.motion_segments}` : ""),
+        (d.motion_segments ? `, motion in ${d.motion_segments}` : "") +
+        Object.entries(d.objects || {}).map(([l, n]) => `, ${labelName(l).toLowerCase()} in ${n}`).join(""),
     }));
     const segs = document.createElement("ul");
     day.append(segs);
@@ -103,6 +110,9 @@ async function loadDay(cam, date, list) {
       const t = (d) => new Date(d).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
       a.textContent = `${t(s.start)} to ${t(s.end)} (${formatBytes(s.size)})`;
       if (s.motion) a.append(Object.assign(document.createElement("span"), { className: "tag", textContent: "Motion" }));
+      for (const l of s.objects || []) {
+        a.append(Object.assign(document.createElement("span"), { className: "tag object", textContent: labelName(l) }));
+      }
       li.append(a);
       return li;
     }));
@@ -152,6 +162,13 @@ function showStatus(name) {
   const badge = card.querySelector(".motion");
   badge.hidden = !moving;
   badge.title = moving && cam.motion.since ? "Since " + new Date(cam.motion.since).toLocaleTimeString() : "";
+
+  const seen = (cam.objects && cam.objects.seen) || [];
+  card.querySelector(".labels").replaceChildren(...seen.map((o) => Object.assign(document.createElement("span"), {
+    className: "object-badge",
+    textContent: labelName(o.label),
+    title: `Score ${Math.round(o.score * 100)}%, since ${new Date(o.since).toLocaleTimeString()}`,
+  })));
 }
 
 function buildCards(list) {
@@ -203,11 +220,21 @@ function handle(msg) {
       updateStorage(msg.data);
       break;
     case "motion.start":
-      if (cam) cam.motion = { active: true, since: msg.time };
+      if (cam) cam.motion = { ...cam.motion, active: true, since: msg.time };
       break;
     case "motion.end":
-      if (cam) cam.motion = { active: false };
+      if (cam) cam.motion = { ...cam.motion, active: false };
       reloadOpenRecordings(); // segments may now show motion
+      break;
+    case "object.start":
+      if (cam && cam.objects) {
+        const o = msg.data.object;
+        cam.objects.seen = [...cam.objects.seen.filter((s) => s.label !== o.label), { label: o.label, score: o.score, since: msg.time }];
+      }
+      break;
+    case "object.end":
+      if (cam && cam.objects) cam.objects.seen = cam.objects.seen.filter((s) => s.label !== msg.data.label);
+      reloadOpenRecordings();
       break;
     case "storage.deleted":
     case "recording.added":

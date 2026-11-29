@@ -310,3 +310,36 @@ func TestOpenMigratesASchemaOneDatabase(t *testing.T) {
 		t.Fatalf("no motion table after migrating: %v", err)
 	}
 }
+
+func TestObjectsLabelSegmentsAndDays(t *testing.T) {
+	c, root := newCatalog(t, nil)
+	c.now = func() time.Time { return base.Add(time.Hour) }
+	for i := range 3 {
+		start := base.Add(time.Duration(i) * segLen)
+		segment(t, root, "phone", start, start.Add(segLen), 10)
+	}
+	c.Sync(ctx, root, minute(segLen))
+	// A person from +30 s to +70 s (segments 0 and 1), a dog in segment 1.
+	c.AddObject(ctx, "phone", ObjectPeriod{Label: "person", Start: base.Add(30 * time.Second), End: base.Add(70 * time.Second), Score: 0.91})
+	c.AddObject(ctx, "phone", ObjectPeriod{Label: "dog", Start: base.Add(80 * time.Second), End: base.Add(90 * time.Second), Score: 0.7})
+
+	segs, _ := c.List(ctx, "phone", time.Time{}, time.Time{}, 0)
+	first, second, third := segs[2].Objects, segs[1].Objects, segs[0].Objects
+	if len(first) != 1 || first[0] != "person" || len(second) != 2 || second[0] != "dog" || second[1] != "person" || len(third) != 0 {
+		t.Errorf("labels oldest first: %v %v %v", first, second, third)
+	}
+	days, _ := c.Days(ctx, "phone")
+	total := map[string]int{}
+	for _, d := range days {
+		for l, n := range d.Objects {
+			total[l] += n
+		}
+	}
+	if total["person"] != 2 || total["dog"] != 1 {
+		t.Errorf("day counts %v, want person 2 and dog 1", total)
+	}
+	periods, _ := c.Objects(ctx, "phone", time.Time{}, time.Time{}, 0)
+	if len(periods) != 2 || periods[0].Label != "dog" || periods[1].Score != 0.91 {
+		t.Errorf("periods = %+v", periods)
+	}
+}

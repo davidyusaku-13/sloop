@@ -22,6 +22,7 @@ import (
 	"github.com/davidyusaku-13/sloop/internal/camera"
 	"github.com/davidyusaku-13/sloop/internal/catalog"
 	"github.com/davidyusaku-13/sloop/internal/config"
+	"github.com/davidyusaku-13/sloop/internal/detect"
 	"github.com/davidyusaku-13/sloop/internal/events"
 	"github.com/davidyusaku-13/sloop/internal/motion"
 	"github.com/davidyusaku-13/sloop/internal/record"
@@ -43,6 +44,8 @@ func main() {
 			os.Exit(runDiscover(os.Args[2:]))
 		case "user":
 			os.Exit(runUser(os.Args[2:]))
+		case "fetch":
+			os.Exit(runFetch(os.Args[2:]))
 		}
 	}
 
@@ -127,6 +130,15 @@ func run(configPath string, log *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	// Object detection is optional: without ONNX Runtime or the model,
+	// Sloop says what's missing and runs without it.
+	var model *detect.Model
+	if cfg.DetectsObjects() {
+		if model, err = loadModel(cfg, log); err != nil {
+			log.Warn(err.Error())
+		}
+	}
+
 	var wg sync.WaitGroup
 	cams := make([]*camera.Camera, 0, len(cfg.Cameras))
 	for _, cc := range cfg.CameraList() {
@@ -143,6 +155,20 @@ func run(configPath string, log *slog.Logger) error {
 			}
 			watchers[name] = cam.Motion
 			wg.Go(func() { cam.Motion.Run(ctx) })
+			if d := cc.Detect; model != nil && d.IsEnabled() {
+				cam.Objects = detect.NewWatcher(name, detect.Settings{
+					FPS: d.FPS, Objects: d.Objects, MinScore: d.MinScore,
+					OffDelay: time.Duration(d.OffDelay) * time.Second,
+				}, cam.Live, cam.Motion, model, bus, log)
+				cam.Objects.OnEnd = func(p detect.EndData) {
+					if err := cat.AddObject(context.Background(), name, catalog.ObjectPeriod{
+						Label: p.Label, Start: p.Start, End: p.End, Score: p.Best.Score,
+					}); err != nil {
+						log.Error("saving an object period failed", "camera", name, "err", err)
+					}
+				}
+				wg.Go(func() { cam.Objects.Run(ctx) })
+			}
 		}
 	}
 	wg.Go(func() { janitor.Run(ctx, time.Minute) })

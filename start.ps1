@@ -39,6 +39,21 @@ if (Test-Path go.mod) {
     exit 1
 }
 
+# Object detection needs ONNX Runtime. Release packages have it next to
+# sloop.exe; a source checkout downloads it into lib\ once, if wanted.
+$skipFetch = Join-Path 'lib' 'skip-onnxruntime'
+if (-not (Test-Path 'onnxruntime.dll') -and -not (Test-Path (Join-Path 'lib' 'onnxruntime.dll')) -and -not (Test-Path $skipFetch)) {
+    $answer = Read-Host 'Object detection (people, cars, pets) needs ONNX Runtime, a 184 MB download, once. Download it now? [Y/n]'
+    if ($answer -match '^[nN]') {
+        New-Item -ItemType Directory -Force 'lib' | Out-Null
+        New-Item -ItemType File -Force $skipFetch | Out-Null
+        Write-Host "Skipped. Sloop runs without object detection. To add it later, run: .\sloop.exe fetch"
+    } else {
+        & .\sloop.exe fetch
+        if ($LASTEXITCODE -ne 0) { Write-Host 'The download failed; Sloop starts without object detection.' -ForegroundColor Yellow }
+    }
+}
+
 $config = 'sloop.yml'
 $hasConfig = Test-Path $config
 # A copy of sloop.example.yml still points at the example address.

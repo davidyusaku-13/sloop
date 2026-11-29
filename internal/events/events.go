@@ -27,6 +27,11 @@ const (
 	MotionStart = "motion.start"
 	MotionEnd   = "motion.end"
 
+	// ObjectStart and ObjectEnd bracket a period a label (person, car, ...)
+	// was in view. ObjectEnd carries the period and its best detection.
+	ObjectStart = "object.start"
+	ObjectEnd   = "object.end"
+
 	Login       = "auth.login"
 	LoginFailed = "auth.login_failed"
 	// UserChanged means a user's role or password changed, or the user was

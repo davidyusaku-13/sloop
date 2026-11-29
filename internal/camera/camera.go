@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/davidyusaku-13/sloop/internal/config"
+	"github.com/davidyusaku-13/sloop/internal/detect"
 	"github.com/davidyusaku-13/sloop/internal/events"
 	"github.com/davidyusaku-13/sloop/internal/live"
 	"github.com/davidyusaku-13/sloop/internal/motion"
@@ -38,6 +39,9 @@ type Camera struct {
 	// Motion watches the preview frames for motion. It's nil when
 	// motion.enabled is false.
 	Motion *motion.Watcher
+	// Objects runs object detection while there's motion. It's nil when
+	// detection is off or unavailable. main sets it after New.
+	Objects *detect.Watcher
 
 	log      *slog.Logger
 	bus      *events.Bus

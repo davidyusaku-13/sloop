@@ -14,6 +14,7 @@ require (
 
 require (
 	github.com/coder/websocket v1.8.15
+	github.com/ebitengine/purego v0.11.3
 	modernc.org/sqlite v1.63.0
 )
 
