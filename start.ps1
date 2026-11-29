@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
-Builds Sloop and starts it. The first time, it finds your phone camera and
-writes sloop.yml.
+Builds Sloop (in a source checkout) and starts it. The first time, it finds
+your phone camera and writes sloop.yml.
 
 .PARAMETER Discover
 Look for cameras again and replace sloop.yml, for example after the phone
@@ -17,18 +17,27 @@ param([switch]$Discover)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
-$install = @{ go = 'winget install GoLang.Go'; ffmpeg = 'winget install Gyan.FFmpeg' }
-foreach ($tool in $install.Keys) {
-    if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
-        Write-Host "$tool is not installed. Install it with: $($install[$tool])" -ForegroundColor Red
+function Assert-Tool($name, $install) {
+    if (-not (Get-Command $name -ErrorAction SilentlyContinue)) {
+        Write-Host "$name is not installed. Install it with: $install" -ForegroundColor Red
         Write-Host 'Then open a new terminal and run start.ps1 again.'
         exit 1
     }
 }
 
-Write-Host 'Building Sloop...'
-go build -o sloop.exe ./cmd/sloop
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+Assert-Tool ffmpeg 'winget install Gyan.FFmpeg'
+
+# In a source checkout, build first. A release download has sloop.exe and
+# no source, so it runs as is.
+if (Test-Path go.mod) {
+    Assert-Tool go 'winget install GoLang.Go'
+    Write-Host 'Building Sloop...'
+    go build -o sloop.exe ./cmd/sloop
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+} elseif (-not (Test-Path sloop.exe)) {
+    Write-Host 'sloop.exe is missing. Download Sloop again from the Releases page.' -ForegroundColor Red
+    exit 1
+}
 
 $config = 'sloop.yml'
 $hasConfig = Test-Path $config

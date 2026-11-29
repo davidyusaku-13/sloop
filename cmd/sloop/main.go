@@ -25,9 +25,16 @@ import (
 	"github.com/davidyusaku-13/sloop/internal/web"
 )
 
+// version is set at build time by the release workflow:
+// go build -ldflags "-X main.version=v0.1.0"
+var version = "dev"
+
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "version", "-version", "--version":
+			fmt.Println("sloop", version)
+			return
 		case "discover":
 			os.Exit(runDiscover(os.Args[2:]))
 		case "user":
@@ -128,7 +135,7 @@ func run(configPath string, log *slog.Logger) error {
 	}
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
-	log.Info("sloop is running", "cameras", len(cams))
+	log.Info("sloop is running", "version", version, "cameras", len(cams))
 	for _, u := range openURLs(scheme, cfg.Server.Listen, ln.Addr()) {
 		log.Info("open in a browser", "url", u)
 	}

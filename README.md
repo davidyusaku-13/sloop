@@ -14,8 +14,15 @@ sailing ship: a lighter frigate.
 
 ## Quick start
 
-You need [Go](https://go.dev/dl/) 1.26+ and [ffmpeg](https://ffmpeg.org/) on
-your PATH (on Windows: `winget install Gyan.FFmpeg`).
+You need [ffmpeg](https://ffmpeg.org/) on your PATH (on Windows:
+`winget install Gyan.FFmpeg`). Then either:
+
+- **Download** a package for Windows, Linux, Raspberry Pi (linux-arm64), or
+  macOS from [Releases](https://github.com/davidyusaku-13/sloop/releases),
+  and unpack it. `SHA256SUMS` lists each package's checksum. Run
+  `sloop.exe version` to see which version you have.
+- **Build from source** with [Go](https://go.dev/dl/) 1.26+: clone this
+  repository, and `start.ps1` builds Sloop for you.
 
 To use an Android phone as a camera, install IP Webcam, tap **Start server**,
 and keep the phone on the same Wi-Fi as your computer. Then run:
@@ -24,9 +31,10 @@ and keep the phone on the same Wi-Fi as your computer. Then run:
 .\start.ps1
 ```
 
-It builds Sloop, finds the phone on your network, writes `sloop.yml`, and
-starts the server. Open http://127.0.0.1:5080 for the live view and
-recordings. Recordings are saved as MP4 segments in `recordings/<camera>/`.
+It builds Sloop (in a source checkout), finds the phone on your network,
+writes `sloop.yml`, and starts the server. Open http://127.0.0.1:5080 for
+the live view and recordings. Recordings are saved as MP4 segments in
+`recordings/<camera>/`.
 
 On first start, Sloop creates the user `admin` and prints its password once
 in the terminal. Save it, or change it right away (see [Login](#login)).
