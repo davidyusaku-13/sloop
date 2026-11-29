@@ -1,0 +1,3 @@
+# Store text files with LF in the repo and check them out with LF on every OS,
+# so gofmt and other tools see the same bytes on Windows.
+* text=auto eol=lf
