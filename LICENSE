@@ -1,6 +1,11 @@
 The MIT License
 
-Copyright (c) 2026 Frigate, Inc. (Frigate™)
+Copyright (c) 2026 David Yusaku
+
+This project is derived from Frigate NVR (https://github.com/blakeblackshear/frigate).
+Portions copyright (c) 2026 Frigate, Inc., licensed under the MIT License below.
+"Frigate" is a trademark of Frigate, Inc.; this project is not affiliated with
+or endorsed by Frigate, Inc.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
