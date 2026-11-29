@@ -119,3 +119,21 @@ func TestParseRequiresCameras(t *testing.T) {
 		t.Fatal("expected an error for a config without cameras")
 	}
 }
+
+func TestExampleConfigLoads(t *testing.T) {
+	cfg, err := Load("../../sloop.example.yml")
+	if err != nil {
+		t.Fatalf("sloop.example.yml: %v", err)
+	}
+	m := cfg.Cameras["phone"].Motion
+	if !m.IsEnabled() || m.FPS != 5 || m.Threshold != 30 || m.OffDelay != 30 || m.FrameAlpha != 0.01 {
+		t.Errorf("motion = %+v, want Frigate's defaults", m)
+	}
+}
+
+func TestMotionFPSCannotExceedLiveFPS(t *testing.T) {
+	_, err := Parse([]byte("cameras:\n  phone:\n    url: rtsp://x\n    live:\n      fps: 5\n    motion:\n      fps: 10\n"))
+	if err == nil || !strings.Contains(err.Error(), "motion.fps") {
+		t.Fatalf("got %v, want a motion.fps error", err)
+	}
+}

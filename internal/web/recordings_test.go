@@ -100,3 +100,24 @@ func TestLatencyPage(t *testing.T) {
 		t.Fatalf("GET /latency = %d, want the delay test page", res.StatusCode)
 	}
 }
+
+func TestMotionEndpoint(t *testing.T) {
+	bus := events.NewBus()
+	cam := camera.New(&config.Camera{Name: "phone", URL: "rtsp://x"}, t.TempDir(), quiet, bus)
+	srv, _, cat := newTestServerWithCatalog(t, bus, cam, t.TempDir())
+	start := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
+	cat.AddMotion(context.Background(), "phone", catalog.Period{Start: start, End: start.Add(time.Minute)})
+
+	res, err := http.Get(srv.URL + "/api/cameras/phone/motion?from=" + url.QueryEscape(start.Add(30*time.Second).Format(time.RFC3339)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var periods []catalog.Period
+	if err := json.NewDecoder(res.Body).Decode(&periods); err != nil || len(periods) != 1 || !periods[0].Start.Equal(start) {
+		t.Fatalf("periods = %+v, err %v", periods, err)
+	}
+	if res, _ := http.Get(srv.URL + "/api/cameras/phone/motion?limit=nope"); res.StatusCode != http.StatusBadRequest {
+		t.Errorf("bad limit: status %d, want 400", res.StatusCode)
+	}
+}

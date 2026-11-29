@@ -92,7 +92,34 @@ type Camera struct {
 	URL    string `yaml:"url"`
 	Record Record `yaml:"record"`
 	Live   Live   `yaml:"live"`
+	Motion Motion `yaml:"motion"`
 }
+
+// Motion configures motion detection, ported from Frigate's
+// ImprovedMotionDetector. The defaults are Frigate's.
+type Motion struct {
+	Enabled *bool `yaml:"enabled"`
+	// FPS is how many preview frames per second are checked.
+	FPS int `yaml:"fps"`
+	// Threshold is how much a pixel must change (1-255) to count.
+	Threshold int `yaml:"threshold"`
+	// ContourArea is the smallest changed area, in pixels of the scaled-down
+	// frame, that counts as motion.
+	ContourArea int `yaml:"contour_area"`
+	// FrameHeight is the height frames are scaled down to before checking.
+	FrameHeight int `yaml:"frame_height"`
+	// FrameAlpha is how fast the background adapts to slow changes.
+	FrameAlpha float64 `yaml:"frame_alpha"`
+	// LightningThreshold is the share of the frame that, changed at once,
+	// counts as a light change (lights, clouds, night mode) rather than motion.
+	LightningThreshold float64 `yaml:"lightning_threshold"`
+	ImproveContrast    *bool   `yaml:"improve_contrast"`
+	// OffDelay is how many seconds without motion end a motion period.
+	OffDelay int `yaml:"off_delay"`
+}
+
+func (m Motion) IsEnabled() bool        { return m.Enabled == nil || *m.Enabled }
+func (m Motion) ImprovesContrast() bool { return m.ImproveContrast == nil || *m.ImproveContrast }
 
 type Record struct {
 	Enabled        *bool `yaml:"enabled"`
@@ -161,6 +188,28 @@ func (c *Config) applyDefaults() {
 		if cam.Live.Width == 0 {
 			cam.Live.Width = 640
 		}
+		m := &cam.Motion
+		if m.FPS == 0 {
+			m.FPS = 5
+		}
+		if m.Threshold == 0 {
+			m.Threshold = 30
+		}
+		if m.ContourArea == 0 {
+			m.ContourArea = 10
+		}
+		if m.FrameHeight == 0 {
+			m.FrameHeight = 100
+		}
+		if m.FrameAlpha == 0 {
+			m.FrameAlpha = 0.01
+		}
+		if m.LightningThreshold == 0 {
+			m.LightningThreshold = 0.8
+		}
+		if m.OffDelay == 0 {
+			m.OffDelay = 30
+		}
 	}
 }
 
@@ -196,6 +245,23 @@ func (c *Config) validate() error {
 		}
 		if cam.Live.Width < 160 {
 			errs = append(errs, fmt.Errorf("camera %q: live.width must be at least 160", cam.Name))
+		}
+		m := cam.Motion
+		switch {
+		case m.FPS < 1 || m.FPS > cam.Live.FPS:
+			errs = append(errs, fmt.Errorf("camera %q: motion.fps must be between 1 and live.fps (%d)", cam.Name, cam.Live.FPS))
+		case m.Threshold < 1 || m.Threshold > 255:
+			errs = append(errs, fmt.Errorf("camera %q: motion.threshold must be between 1 and 255", cam.Name))
+		case m.ContourArea < 1:
+			errs = append(errs, fmt.Errorf("camera %q: motion.contour_area must be at least 1", cam.Name))
+		case m.FrameHeight < 20 || m.FrameHeight > 720:
+			errs = append(errs, fmt.Errorf("camera %q: motion.frame_height must be between 20 and 720", cam.Name))
+		case m.FrameAlpha <= 0 || m.FrameAlpha >= 1:
+			errs = append(errs, fmt.Errorf("camera %q: motion.frame_alpha must be between 0 and 1", cam.Name))
+		case m.LightningThreshold <= 0 || m.LightningThreshold > 1:
+			errs = append(errs, fmt.Errorf("camera %q: motion.lightning_threshold must be between 0 and 1", cam.Name))
+		case m.OffDelay < 1:
+			errs = append(errs, fmt.Errorf("camera %q: motion.off_delay must be at least 1 second", cam.Name))
 		}
 	}
 	return errors.Join(errs...)

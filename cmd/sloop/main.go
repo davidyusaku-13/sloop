@@ -23,6 +23,7 @@ import (
 	"github.com/davidyusaku-13/sloop/internal/catalog"
 	"github.com/davidyusaku-13/sloop/internal/config"
 	"github.com/davidyusaku-13/sloop/internal/events"
+	"github.com/davidyusaku-13/sloop/internal/motion"
 	"github.com/davidyusaku-13/sloop/internal/record"
 	"github.com/davidyusaku-13/sloop/internal/tlsutil"
 	"github.com/davidyusaku-13/sloop/internal/web"
@@ -110,6 +111,16 @@ func run(configPath string, log *slog.Logger) error {
 		cam := camera.New(cc, cfg.Storage.Path, log, bus)
 		cams = append(cams, cam)
 		wg.Go(func() { cam.Run(ctx) })
+		if cam.Motion != nil {
+			name := cam.Config.Name
+			cam.Motion.OnEnd = func(p motion.EndData) {
+				// Not ctx: the period still open at shutdown is saved too.
+				if err := cat.AddMotion(context.Background(), name, catalog.Period{Start: p.Start, End: p.End}); err != nil {
+					log.Error("saving a motion period failed", "camera", name, "err", err)
+				}
+			}
+			wg.Go(func() { cam.Motion.Run(ctx) })
+		}
 	}
 	wg.Go(func() { janitor.Run(ctx, time.Minute) })
 	wg.Go(func() { cat.Run(ctx, cfg.Storage.Path, segLen, 15*time.Second) })

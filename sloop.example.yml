@@ -31,9 +31,10 @@ storage:
 cameras:
   # Camera names become folder names and URLs: lowercase, digits, - or _.
   phone:
-    # IP Webcam (Android): start the server in the app and use the IP it shows.
-    # If you set a login in the app: rtsp://user:pass@192.168.1.50:8080/h264_opus.sdp
-    url: rtsp://192.168.1.50:8080/h264_opus.sdp
+    # Sloop Camera (Android, in android/): tap Start streaming and use the
+    # address it shows. For IP Webcam: rtsp://192.168.1.50:8080/h264_opus.sdp,
+    # or rtsp://user:pass@... if you set a login in that app.
+    url: rtsp://192.168.1.50:8554/camera
     record:
       enabled: true
       segment_seconds: 60
@@ -46,3 +47,20 @@ cameras:
       # use less CPU.
       fps: 15
       width: 640
+    motion:
+      # Motion detection on the live preview, ported from Frigate. These are
+      # the defaults; most cameras only need threshold or contour_area tuned.
+      enabled: true
+      # Frames checked per second (at most live.fps).
+      fps: 5
+      # How much a pixel must change to count, 1-255. Raise it if shadows or
+      # noise trigger motion.
+      threshold: 30
+      # The smallest changed area that counts, in pixels of the frame scaled
+      # to frame_height. Raise it to ignore small things like insects.
+      contour_area: 10
+      frame_height: 100
+      # Stretch the contrast first, which helps in dim scenes.
+      improve_contrast: true
+      # Seconds without motion before a motion period ends.
+      off_delay: 30

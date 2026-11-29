@@ -17,6 +17,7 @@ import (
 	"github.com/davidyusaku-13/sloop/internal/config"
 	"github.com/davidyusaku-13/sloop/internal/events"
 	"github.com/davidyusaku-13/sloop/internal/live"
+	"github.com/davidyusaku-13/sloop/internal/motion"
 )
 
 const (
@@ -34,6 +35,9 @@ type Camera struct {
 	Config    *config.Camera
 	RecordDir string
 	Live      *live.Broadcaster
+	// Motion watches the preview frames for motion. It's nil when
+	// motion.enabled is false.
+	Motion *motion.Watcher
 
 	log      *slog.Logger
 	bus      *events.Bus
@@ -44,13 +48,17 @@ type Camera struct {
 
 // New creates a camera. bus may be nil.
 func New(cfg *config.Camera, storageRoot string, log *slog.Logger, bus *events.Bus) *Camera {
-	return &Camera{
+	c := &Camera{
 		Config:    cfg,
 		RecordDir: filepath.Join(storageRoot, cfg.Name),
 		Live:      live.NewBroadcaster(),
 		log:       log.With("camera", cfg.Name),
 		bus:       bus,
 	}
+	if cfg.Motion.IsEnabled() && cfg.Motion.FPS > 0 {
+		c.Motion = motion.NewWatcher(cfg.Name, cfg.Motion, c.Live, bus, log)
+	}
+	return c
 }
 
 // Restarts reports how many times ffmpeg has been restarted.

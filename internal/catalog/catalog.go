@@ -1,8 +1,10 @@
-// Package catalog keeps an index of recorded segments in SQLite.
+// Package catalog keeps an index of recorded segments, and the motion
+// periods found in them, in SQLite.
 //
-// The MP4 files on disk are the source of truth; the catalog only remembers
-// what is there, so listing and the timeline don't have to read every
-// folder. Deleting the database file is safe: Sync rebuilds it from disk.
+// The MP4 files on disk are the source of truth for segments; the catalog
+// only remembers what is there, so listing and the timeline don't have to
+// read every folder. Deleting the database file is safe: Sync rebuilds the
+// segments from disk. Motion periods exist only here, so they're lost then.
 package catalog
 
 import (
@@ -27,7 +29,7 @@ var errNewerSchema = errors.New("made by a newer version of Sloop")
 
 // schemaVersion is stored in SQLite's user_version. Bump it with a new entry
 // in migrations when the schema changes.
-const schemaVersion = 1
+const schemaVersion = 2
 
 var migrations = []string{
 	// 1: segments.
@@ -40,6 +42,13 @@ var migrations = []string{
 		PRIMARY KEY (camera, file)
 	) WITHOUT ROWID;
 	CREATE INDEX segments_camera_start ON segments (camera, start_ms);`,
+	// 2: motion periods.
+	`CREATE TABLE motion (
+		camera   TEXT    NOT NULL,
+		start_ms INTEGER NOT NULL,
+		end_ms   INTEGER NOT NULL
+	);
+	CREATE INDEX motion_camera_start ON motion (camera, start_ms);`,
 }
 
 // Segment is one recorded file.
@@ -49,6 +58,14 @@ type Segment struct {
 	Start  time.Time `json:"start"`
 	End    time.Time `json:"end"`
 	Bytes  int64     `json:"size"`
+	// Motion is true when a motion period overlaps the segment.
+	Motion bool `json:"motion"`
+}
+
+// Period is a span of time with motion.
+type Period struct {
+	Start time.Time `json:"start"`
+	End   time.Time `json:"end"`
 }
 
 // Day summarizes one camera's recordings on one calendar day.
@@ -57,6 +74,8 @@ type Day struct {
 	Segments int     `json:"segments"`
 	Seconds  float64 `json:"seconds"`
 	Bytes    int64   `json:"size"`
+	// MotionSegments counts the day's segments with motion.
+	MotionSegments int `json:"motion_segments"`
 }
 
 type Catalog struct {
@@ -181,7 +200,7 @@ func (c *Catalog) Sync(ctx context.Context, root string, segLen SegmentLength) (
 			return added, err
 		}
 	}
-	return added, nil
+	return added, c.pruneMotion(ctx)
 }
 
 type known struct {
@@ -278,7 +297,7 @@ func (c *Catalog) Remove(ctx context.Context, refs []record.SegmentRef) error {
 // List returns a camera's segments that overlap [from, to), newest first.
 // A zero from or to leaves that side open; limit <= 0 means no limit.
 func (c *Catalog) List(ctx context.Context, camera string, from, to time.Time, limit int) ([]Segment, error) {
-	q := "SELECT file, start_ms, end_ms, bytes FROM segments WHERE camera = ?"
+	q := "SELECT file, start_ms, end_ms, bytes, " + hasMotion + " FROM segments WHERE camera = ?"
 	args := []any{camera}
 	if !from.IsZero() {
 		q += " AND end_ms > ?"
@@ -302,7 +321,7 @@ func (c *Catalog) List(ctx context.Context, camera string, from, to time.Time, l
 	for rows.Next() {
 		var s Segment
 		var startMs, endMs int64
-		if err := rows.Scan(&s.File, &startMs, &endMs, &s.Bytes); err != nil {
+		if err := rows.Scan(&s.File, &startMs, &endMs, &s.Bytes, &s.Motion); err != nil {
 			return nil, err
 		}
 		s.Camera = camera
@@ -316,7 +335,7 @@ func (c *Catalog) List(ctx context.Context, camera string, from, to time.Time, l
 // first. A segment counts toward the day it started on.
 func (c *Catalog) Days(ctx context.Context, camera string) ([]Day, error) {
 	rows, err := c.db.QueryContext(ctx,
-		"SELECT start_ms, end_ms, bytes FROM segments WHERE camera = ? ORDER BY start_ms DESC", camera)
+		"SELECT start_ms, end_ms, bytes, "+hasMotion+" FROM segments WHERE camera = ? ORDER BY start_ms DESC", camera)
 	if err != nil {
 		return nil, err
 	}
@@ -326,7 +345,8 @@ func (c *Catalog) Days(ctx context.Context, camera string) ([]Day, error) {
 	out := []Day{}
 	for rows.Next() {
 		var startMs, endMs, bytes int64
-		if err := rows.Scan(&startMs, &endMs, &bytes); err != nil {
+		var motion bool
+		if err := rows.Scan(&startMs, &endMs, &bytes, &motion); err != nil {
 			return nil, err
 		}
 		date := time.UnixMilli(startMs).Format("2006-01-02")
@@ -337,8 +357,66 @@ func (c *Catalog) Days(ctx context.Context, camera string) ([]Day, error) {
 		d.Segments++
 		d.Seconds += float64(endMs-startMs) / 1000
 		d.Bytes += bytes
+		if motion {
+			d.MotionSegments++
+		}
 	}
 	return out, rows.Err()
+}
+
+// hasMotion is a SELECT column that is true when a motion period overlaps
+// the segment row it's evaluated for.
+const hasMotion = `EXISTS (SELECT 1 FROM motion m WHERE m.camera = segments.camera
+	AND m.start_ms < segments.end_ms AND m.end_ms >= segments.start_ms)`
+
+// AddMotion saves a motion period.
+func (c *Catalog) AddMotion(ctx context.Context, camera string, p Period) error {
+	_, err := c.db.ExecContext(ctx, "INSERT INTO motion (camera, start_ms, end_ms) VALUES (?, ?, ?)",
+		camera, p.Start.UnixMilli(), p.End.UnixMilli())
+	return err
+}
+
+// Motion returns a camera's motion periods that overlap [from, to), newest
+// first. A zero from or to leaves that side open; limit <= 0 means no limit.
+func (c *Catalog) Motion(ctx context.Context, camera string, from, to time.Time, limit int) ([]Period, error) {
+	q := "SELECT start_ms, end_ms FROM motion WHERE camera = ?"
+	args := []any{camera}
+	if !from.IsZero() {
+		q += " AND end_ms >= ?"
+		args = append(args, from.UnixMilli())
+	}
+	if !to.IsZero() {
+		q += " AND start_ms < ?"
+		args = append(args, to.UnixMilli())
+	}
+	q += " ORDER BY start_ms DESC"
+	if limit > 0 {
+		q += " LIMIT ?"
+		args = append(args, limit)
+	}
+	rows, err := c.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Period{}
+	for rows.Next() {
+		var startMs, endMs int64
+		if err := rows.Scan(&startMs, &endMs); err != nil {
+			return nil, err
+		}
+		out = append(out, Period{Start: time.UnixMilli(startMs), End: time.UnixMilli(endMs)})
+	}
+	return out, rows.Err()
+}
+
+// pruneMotion drops motion periods that ended before a camera's oldest
+// recording, since the video they point at is gone. A camera with no
+// recordings keeps its periods.
+func (c *Catalog) pruneMotion(ctx context.Context) error {
+	_, err := c.db.ExecContext(ctx, `DELETE FROM motion WHERE end_ms <
+		COALESCE((SELECT MIN(start_ms) FROM segments s WHERE s.camera = motion.camera), 0)`)
+	return err
 }
 
 // Run syncs every interval and removes segments as soon as the storage

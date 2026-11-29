@@ -1,0 +1,103 @@
+package motion
+
+import (
+	"bytes"
+	"context"
+	"image"
+	"image/jpeg"
+	"io"
+	"log/slog"
+	"testing"
+	"time"
+
+	"github.com/davidyusaku-13/sloop/internal/config"
+	"github.com/davidyusaku-13/sloop/internal/events"
+	"github.com/davidyusaku-13/sloop/internal/live"
+)
+
+func jpegOf(t *testing.T, gray []uint8) []byte {
+	t.Helper()
+	img := &image.Gray{Pix: gray, Stride: testW, Rect: image.Rect(0, 0, testW, testH)}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 80}); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// The watcher must report motion once the scene is learned, and end the
+// period after the off delay, with the period's times.
+func TestWatcherReportsAMotionPeriod(t *testing.T) {
+	still := jpegOf(t, scene(0, 0, 0, 0))
+	moving := make([][]byte, 6)
+	for i := range moving {
+		moving[i] = jpegOf(t, scene(100+i*40, 150, 60, 0))
+	}
+
+	frames := live.NewBroadcaster()
+	bus := events.NewBus()
+	sub := bus.Subscribe(16)
+	defer sub.Close()
+	cfg := config.Motion{
+		FPS: 200, Threshold: 30, ContourArea: 10, FrameHeight: 100,
+		FrameAlpha: 0.01, LightningThreshold: 0.8, OffDelay: 1,
+	}
+	w := NewWatcher("phone", cfg, frames, bus, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { w.Run(ctx); close(done) }()
+
+	// Feed frames a little slower than the watcher checks, so it sees each.
+	feed := func(frame []byte, n int) {
+		for range n {
+			frames.Publish(frame)
+			time.Sleep(8 * time.Millisecond)
+		}
+	}
+	feed(still, 150) // learn the scene
+	select {
+	case e := <-sub.C():
+		t.Fatalf("event %s before anything moved", e.Type)
+	default:
+	}
+
+	before := time.Now()
+	for _, f := range moving {
+		feed(f, 2)
+	}
+	start := waitFor(t, sub, events.MotionStart)
+	if areas := start.Data.(StartData).Areas; len(areas) == 0 || areas[0].W <= 0 || areas[0].W > 0.5 {
+		t.Fatalf("motion.start areas = %+v, want a small area", areas)
+	}
+	if active, since := w.Active(); !active || since.Before(before) {
+		t.Fatalf("Active() = %v, %v", active, since)
+	}
+
+	// Still again: the period ends a second after the last motion.
+	go feed(still, 200)
+	end := waitFor(t, sub, events.MotionEnd).Data.(EndData)
+	if end.Start.Before(before) || !end.End.After(end.Start) || end.End.Sub(end.Start) > 2*time.Second {
+		t.Fatalf("motion.end period %v to %v", end.Start, end.End)
+	}
+	if active, _ := w.Active(); active {
+		t.Fatal("still active after motion.end")
+	}
+	cancel()
+	<-done
+}
+
+func waitFor(t *testing.T, sub *events.Subscription, typ string) events.Event {
+	t.Helper()
+	timeout := time.After(5 * time.Second)
+	for {
+		select {
+		case e := <-sub.C():
+			if e.Type == typ {
+				return e
+			}
+		case <-timeout:
+			t.Fatalf("no %s event", typ)
+		}
+	}
+}

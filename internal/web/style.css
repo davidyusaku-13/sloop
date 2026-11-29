@@ -73,6 +73,10 @@ td .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .status { font-size: 13px; color: var(--muted); }
 .status.online { color: var(--ok); }
 .status.offline { color: var(--bad); }
+.name-wrap { display: flex; align-items: center; gap: 8px; }
+.motion { font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--accent); color: var(--accent-fg); }
+.cam.moving img { outline: 3px solid var(--accent); outline-offset: -3px; }
+.tag { margin-left: 6px; font-size: 12px; font-weight: 600; color: var(--accent); }
 .usage { margin-left: 6px; }
 details { border-top: 1px solid var(--line); padding: 10px 14px; }
 summary { cursor: pointer; color: var(--muted); }

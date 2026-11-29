@@ -22,6 +22,11 @@ const (
 	// RecordingAdded means a segment finished and is in the catalog.
 	RecordingAdded = "recording.added"
 
+	// MotionStart and MotionEnd bracket a motion period. MotionEnd comes
+	// motion.off_delay seconds after the last motion and carries the period.
+	MotionStart = "motion.start"
+	MotionEnd   = "motion.end"
+
 	Login       = "auth.login"
 	LoginFailed = "auth.login_failed"
 	// UserChanged means a user's role or password changed, or the user was

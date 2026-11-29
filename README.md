@@ -71,6 +71,22 @@ Camera is picked. You can also set the address the app shows, such as
 one app can use the camera, so stop IP Webcam first. The stream has no
 password yet: anyone on your Wi-Fi can watch it.
 
+## Motion detection
+
+Sloop checks each camera's live preview for motion 5 times a second, with
+a port of Frigate's motion detector in plain Go. The camera card shows
+**Motion** while something moves, and recordings with motion are marked
+in the list. A motion period ends 30 seconds after the last movement.
+
+It learns the scene first, so motion starts showing about 10 seconds after
+a camera comes online, and again after a sudden change of light, which it
+treats as a new scene rather than motion. Tune it per camera under
+`motion:` in `sloop.yml` (see `sloop.example.yml`). Motion periods are saved
+in `recordings/sloop.db` and are lost if that file is deleted.
+
+The API lists them at `/api/cameras/{name}/motion`, with the same `from`,
+`to` and `limit` parameters as `/recordings`.
+
 ## Storage
 
 Sloop checks the recordings folder every minute and deletes, oldest first:

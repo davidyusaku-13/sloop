@@ -68,6 +68,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/cameras", s.listCameras)
 	mux.HandleFunc("GET /api/cameras/{name}/recordings", s.listRecordings)
 	mux.HandleFunc("GET /api/cameras/{name}/recordings/days", s.recordingDays)
+	mux.HandleFunc("GET /api/cameras/{name}/motion", s.listMotion)
 	mux.HandleFunc("GET /api/storage", s.storage)
 	mux.HandleFunc("GET /api/me", s.me)
 	mux.HandleFunc("GET /api/ws", s.websocket)
@@ -96,6 +97,13 @@ type cameraStatus struct {
 	LastFrame *time.Time `json:"last_frame,omitempty"`
 	Restarts  int64      `json:"restarts"`
 	Recording bool       `json:"recording"`
+	// Motion is null when motion detection is off for the camera.
+	Motion *motionStatus `json:"motion"`
+}
+
+type motionStatus struct {
+	Active bool       `json:"active"`
+	Since  *time.Time `json:"since,omitempty"`
 }
 
 func (s *Server) listCameras(w http.ResponseWriter, _ *http.Request) {
@@ -109,6 +117,13 @@ func (s *Server) cameraStatuses() []cameraStatus {
 		st := cameraStatus{Name: name, Online: c.Online(), Restarts: c.Restarts(), Recording: c.Config.Record.IsEnabled()}
 		if frame, at := c.Live.Latest(); frame != nil {
 			st.LastFrame = &at
+		}
+		if c.Motion != nil {
+			active, since := c.Motion.Active()
+			st.Motion = &motionStatus{Active: active}
+			if active {
+				st.Motion.Since = &since
+			}
 		}
 		out = append(out, st)
 	}
@@ -138,6 +153,30 @@ func (s *Server) listRecordings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, segments)
+}
+
+// listMotion returns a camera's motion periods, newest first, with the same
+// from, to and limit parameters as listRecordings.
+func (s *Server) listMotion(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.camera(w, r)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	from, err1 := parseTime(q.Get("from"))
+	to, err2 := parseTime(q.Get("to"))
+	limit, err3 := parseLimit(q.Get("limit"))
+	if err := errors.Join(err1, err2, err3); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	periods, err := s.catalog.Motion(r.Context(), c.Config.Name, from, to, limit)
+	if err != nil {
+		s.log.Error("list motion", "camera", c.Config.Name, "err", err)
+		http.Error(w, "cannot list motion", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, periods)
 }
 
 // recordingDays returns one entry per local day with recordings, newest first.

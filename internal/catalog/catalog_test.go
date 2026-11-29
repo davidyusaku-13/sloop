@@ -245,3 +245,68 @@ func TestRefusesADatabaseFromANewerSloop(t *testing.T) {
 		t.Error("a newer database was moved aside as if it were damaged")
 	}
 }
+
+func TestMotionMarksSegmentsAndDays(t *testing.T) {
+	c, root := newCatalog(t, nil)
+	c.now = func() time.Time { return base.Add(time.Hour) }
+	for i := range 4 {
+		start := base.Add(time.Duration(i) * segLen)
+		segment(t, root, "phone", start, start.Add(segLen), 10)
+	}
+	c.Sync(ctx, root, minute(segLen))
+	// Motion from +70s to +130s touches the segments at +60s and +120s.
+	if err := c.AddMotion(ctx, "phone", Period{Start: base.Add(70 * time.Second), End: base.Add(130 * time.Second)}); err != nil {
+		t.Fatal(err)
+	}
+	c.AddMotion(ctx, "other", Period{Start: base, End: base.Add(time.Hour)})
+
+	segs, _ := c.List(ctx, "phone", time.Time{}, time.Time{}, 0)
+	var got []bool
+	for i := len(segs) - 1; i >= 0; i-- { // oldest first
+		got = append(got, segs[i].Motion)
+	}
+	if len(got) != 4 || got[0] || !got[1] || !got[2] || got[3] {
+		t.Errorf("motion per segment, oldest first = %v, want [false true true false]", got)
+	}
+	days, _ := c.Days(ctx, "phone")
+	total := 0
+	for _, d := range days {
+		total += d.MotionSegments
+	}
+	if total != 2 {
+		t.Errorf("days count %d segments with motion, want 2: %+v", total, days)
+	}
+	periods, _ := c.Motion(ctx, "phone", base.Add(2*time.Minute), time.Time{}, 0)
+	if len(periods) != 1 || !periods[0].End.Equal(base.Add(130*time.Second)) {
+		t.Errorf("periods = %+v", periods)
+	}
+}
+
+func TestSyncPrunesMotionOlderThanTheRecordings(t *testing.T) {
+	c, root := newCatalog(t, nil)
+	c.now = func() time.Time { return base.Add(time.Hour) }
+	segment(t, root, "phone", base, base.Add(segLen), 10)
+	c.AddMotion(ctx, "phone", Period{Start: base.Add(-2 * time.Hour), End: base.Add(-time.Hour)})
+	c.AddMotion(ctx, "phone", Period{Start: base.Add(10 * time.Second), End: base.Add(20 * time.Second)})
+	c.Sync(ctx, root, minute(segLen))
+	if periods, _ := c.Motion(ctx, "phone", time.Time{}, time.Time{}, 0); len(periods) != 1 {
+		t.Errorf("after sync, periods = %+v; the one before the oldest recording should be gone", periods)
+	}
+}
+
+func TestOpenMigratesASchemaOneDatabase(t *testing.T) {
+	c, root := newCatalog(t, nil)
+	// Turn it back into the schema 1 database the previous Sloop made.
+	if _, err := c.db.Exec("DROP TABLE motion; PRAGMA user_version = 1"); err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	c, err := Open(filepath.Join(root, "sloop.db"), quiet, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if err := c.AddMotion(ctx, "phone", Period{Start: base, End: base.Add(time.Second)}); err != nil {
+		t.Fatalf("no motion table after migrating: %v", err)
+	}
+}

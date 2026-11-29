@@ -24,7 +24,7 @@ spotting motion cheaply and running AI detection only where it happens.
 | Area | Sloop | Plan |
 |---|---|---|
 | Camera input | 🟡 | Next / Later |
-| Motion detection | ❌ | **Next** |
+| Motion detection | 🟡 | Next (masks) |
 | Object detection | ❌ | **Next** |
 | Object tracking, zones, masks | ❌ | Next / Later |
 | Recording | 🟡 | Next |
@@ -52,7 +52,8 @@ Frigate: [frigate/camera](FUNCTIONS.md#frigatecamera) (26),
 | RTSP and HTTP inputs through ffmpeg | ✅ | ✅ | |
 | Reconnect with backoff when a stream drops | ✅ | ✅ | |
 | Restart a stream that stalls without closing | ✅ (watchdog) | ✅ | |
-| Several inputs per camera with roles (detect, record) | ✅ | ❌ (one input) | Next |
+| Several inputs per camera with roles (detect, record) | ✅ | ❌ (one input) | Later (Sloop Camera's one stream is fast enough for both) |
+| Phone camera app | ❌ (third-party apps) | ➕ (Sloop Camera in `android/`: low-delay RTSP, recovers when the camera drops) | |
 | Hardware-accelerated decoding (Intel, NVIDIA, AMD, Pi) | ✅ | ❌ | Later |
 | ffmpeg presets per camera brand | ✅ | ❌ | Later |
 | Restream through go2rtc (RTSP, WebRTC) | ✅ | ❌ | Later |
@@ -64,13 +65,17 @@ Frigate: [frigate/motion](FUNCTIONS.md#frigatemotion) (10)
 
 | Feature | Frigate | Sloop | Plan |
 |---|---|---|---|
-| Low-cost motion detection on a scaled-down frame | ✅ | ❌ | **Next** |
-| Tuning: threshold, contour area, contrast | ✅ | ❌ | Next |
-| Recalibrates after sudden light changes | ✅ | ❌ | Next |
+| Low-cost motion detection on a scaled-down frame | ✅ | ✅ (`internal/motion`, a Go port of `ImprovedMotionDetector`, on the live preview) | |
+| Tuning: threshold, contour area, contrast | ✅ | ✅ (`motion:` per camera) | |
+| Recalibrates after sudden light changes | ✅ | ✅ | |
+| Motion on and off, with an off delay | ✅ (`mqtt_off_delay`) | ✅ (`motion.start` and `motion.end` events, `off_delay`) | |
+| Motion periods saved and shown on recordings | ✅ (per segment `motion` count) | ✅ (periods in the catalog; segments marked in the UI) | |
+| Skip frames where too much changed (`skip_motion_threshold`) | ✅ (off by default) | ❌ | Later |
 | Motion masks | ✅ | ❌ | Next |
 
-This is the smallest core module (10 functions) and the base for everything
-after it, so it's the natural first port.
+Unlike Frigate, Sloop ignores boxes while the detector calibrates, and seeds
+the contrast history from the first frame instead of 0-255, so a camera
+coming online doesn't report motion.
 
 ## Object detection
 
@@ -108,7 +113,7 @@ Frigate: [frigate/record](FUNCTIONS.md#frigaterecord) (66), `storage.py` in
 | Continuous recording without re-encoding | ✅ | ✅ (MP4 segments) | |
 | Record audio | ✅ | ✅ (optional) | |
 | Delete recordings after N days | ✅ (per camera) | ✅ (global, with per-camera overrides) | |
-| Keep only segments with motion or objects | ✅ (`mode: motion`, `active_objects`) | ❌ | **Next** |
+| Keep only segments with motion or objects | ✅ (`mode: motion`, `active_objects`) | ❌ (segments know their motion now) | **Next** |
 | Longer retention for alerts and detections | ✅ | ❌ | Next |
 | Pre-capture and post-capture around events | ✅ | ❌ | Next |
 | Delete oldest recordings when the disk is nearly full | ✅ | ✅ (`min_free_gb`, checked every minute) | |
@@ -148,7 +153,7 @@ Frigate: go2rtc, `web/src` live components in [web/src](FUNCTIONS.md#websrc)
 
 | Feature | Frigate | Sloop | Plan |
 |---|---|---|---|
-| Live view in the browser | ✅ (WebRTC, MSE, jsmpeg) | 🟡 (MJPEG at 5 fps) | Later (WebRTC through go2rtc) |
+| Live view in the browser | ✅ (WebRTC, MSE, jsmpeg) | 🟡 (MJPEG at 15 fps) | Later (WebRTC through go2rtc) |
 | Full frame rate, low delay | ✅ | 🟡 | 0.29 s with Sloop Camera at 15 fps; full rate later |
 | Live audio and two-way talk | ✅ | ❌ | Later |
 | Birdseye (all cameras in one view) | ✅ | ❌ | Skip for now |
@@ -176,7 +181,7 @@ Frigate: [frigate/api](FUNCTIONS.md#frigateapi) (327),
 
 | Feature | Frigate | Sloop | Plan |
 |---|---|---|---|
-| REST API | ✅ (hundreds of endpoints) | 🟡 (9 routes, including the page, live view, and recordings) | Grows with each feature |
+| REST API | ✅ (hundreds of endpoints) | 🟡 (cameras, live view, recordings, motion, users, storage) | Grows with each feature |
 | Internal event bus | ✅ (`Dispatcher` in `frigate/comms`) | ✅ (`internal/events`: camera, storage, and login events) | |
 | WebSocket for live updates | ✅ | ✅ (`/api/ws`: snapshot, then camera and storage events) | |
 | Frigate-compatible API | n/a | ❌ | Undecided 📴 (would let Frigate apps such as viewers work with Sloop) |
@@ -300,8 +305,9 @@ real or fake.
 
 ## Suggested order
 
-1. **Motion detection:** port `frigate/motion`, run it on the preview
-   frames, and mark segments that contain motion.
+1. ~~**Motion detection:** port `frigate/motion`, run it on the preview
+   frames, and mark segments that contain motion.~~ Done; masks remain.
+   Next: keep only segments with motion.
 2. ~~**Storage safety:** delete the oldest recordings when the disk is nearly
    full, and retain per camera.~~ Done.
 3. **Object detection on CPU:** ONNX model, run only where motion is.

@@ -32,7 +32,10 @@ function cameraCard(cam) {
   card.className = "cam";
   card.innerHTML = `
     <img alt="Live view of ${cam.name}" src="/live/${encodeURIComponent(cam.name)}">
-    <div class="bar"><span class="name"></span><span class="status" aria-live="polite"></span></div>
+    <div class="bar">
+      <span class="name-wrap"><span class="name"></span><span class="motion" hidden>Motion</span></span>
+      <span class="status" aria-live="polite"></span>
+    </div>
     <details><summary>Recordings<span class="usage"></span></summary><ul></ul></details>`;
   card.querySelector(".name").textContent = cam.name;
   card.querySelector("details").addEventListener("toggle", (e) => {
@@ -72,7 +75,8 @@ async function loadRecordings(name, list) {
     day.dataset.date = d.date;
     const label = new Date(d.date + "T00:00:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
     day.append(Object.assign(document.createElement("summary"), {
-      textContent: `${label}: ${formatDuration(d.seconds)}, ${formatBytes(d.size)}`,
+      textContent: `${label}: ${formatDuration(d.seconds)}, ${formatBytes(d.size)}` +
+        (d.motion_segments ? `, motion in ${d.motion_segments}` : ""),
     }));
     const segs = document.createElement("ul");
     day.append(segs);
@@ -97,6 +101,7 @@ async function loadDay(cam, date, list) {
       a.href = `/recordings/${cam}/${s.file}`;
       const t = (d) => new Date(d).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
       a.textContent = `${t(s.start)} to ${t(s.end)} (${formatBytes(s.size)})`;
+      if (s.motion) a.append(Object.assign(document.createElement("span"), { className: "tag", textContent: "Motion" }));
       li.append(a);
       return li;
     }));
@@ -139,6 +144,13 @@ function showStatus(name) {
   if (cam.online) el.textContent = cam.recording ? "Live, recording" : "Live";
   else if (cam.retryAt) el.textContent = `Offline, retrying in ${Math.max(1, Math.round((cam.retryAt - Date.now()) / 1000))} s`;
   else el.textContent = "Offline, reconnecting";
+
+  const card = el.closest(".cam");
+  const moving = Boolean(cam.motion && cam.motion.active);
+  card.classList.toggle("moving", moving);
+  const badge = card.querySelector(".motion");
+  badge.hidden = !moving;
+  badge.title = moving && cam.motion.since ? "Since " + new Date(cam.motion.since).toLocaleTimeString() : "";
 }
 
 function buildCards(list) {
@@ -188,6 +200,13 @@ function handle(msg) {
     case "storage.low":
     case "storage.ok":
       updateStorage(msg.data);
+      break;
+    case "motion.start":
+      if (cam) cam.motion = { active: true, since: msg.time };
+      break;
+    case "motion.end":
+      if (cam) cam.motion = { active: false };
+      reloadOpenRecordings(); // segments may now show motion
       break;
     case "storage.deleted":
     case "recording.added":
