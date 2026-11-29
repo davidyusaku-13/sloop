@@ -13,15 +13,25 @@ import (
 
 type Config struct {
 	Server  Server             `yaml:"server"`
+	Auth    Auth               `yaml:"auth"`
 	Storage Storage            `yaml:"storage"`
 	Cameras map[string]*Camera `yaml:"cameras"`
 }
 
 type Server struct {
 	// Listen is the HTTP address. The default only accepts connections from
-	// this machine, because Sloop has no authentication yet.
+	// this machine.
 	Listen string `yaml:"listen"`
 }
+
+type Auth struct {
+	// Enabled requires a login for the web UI and API. Defaults to true.
+	Enabled *bool `yaml:"enabled"`
+	// UsersFile stores users and password hashes. Defaults to sloop-users.json.
+	UsersFile string `yaml:"users_file"`
+}
+
+func (a Auth) IsEnabled() bool { return a.Enabled == nil || *a.Enabled }
 
 type Storage struct {
 	Path string `yaml:"path"`
@@ -91,6 +101,9 @@ func Parse(data []byte) (*Config, error) {
 func (c *Config) applyDefaults() {
 	if c.Server.Listen == "" {
 		c.Server.Listen = "127.0.0.1:5080"
+	}
+	if c.Auth.UsersFile == "" {
+		c.Auth.UsersFile = "sloop-users.json"
 	}
 	if c.Storage.Path == "" {
 		c.Storage.Path = "recordings"

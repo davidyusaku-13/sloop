@@ -13,9 +13,16 @@ func Starter(urls []string) string {
 	b.WriteString(`# Created by "sloop discover". Edit freely; rerun discovery with start.ps1 -Discover.
 
 server:
-  # 127.0.0.1 only accepts connections from this computer. Sloop has no login
-  # yet, so only change this to 0.0.0.0:5080 on a network you trust.
+  # 127.0.0.1 only accepts connections from this computer. Use 0.0.0.0:5080
+  # to open Sloop to other devices on your network, such as your phone.
+  # Logins are sent unencrypted (no HTTPS yet), so only do that on a network
+  # you trust.
   listen: 127.0.0.1:5080
+
+auth:
+  # Require a login. On first start Sloop creates the user "admin" and prints
+  # its password once. Manage users with: sloop.exe user add|passwd|remove|list
+  enabled: true
 
 storage:
   path: recordings

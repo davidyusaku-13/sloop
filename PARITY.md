@@ -28,7 +28,7 @@ spotting motion cheaply and running AI detection only where it happens.
 | Live view | 🟡 | Later |
 | Web UI | 🟡 | Ongoing |
 | API | 🟡 | Ongoing |
-| Login and TLS | ❌ | Later |
+| Login and TLS | 🟡 | Later (TLS, roles) |
 | Notifications and integrations | ❌ | Later |
 | Metrics and logs | 🟡 | Later |
 | Audio detection | ❌ | Later |
@@ -180,8 +180,10 @@ Frigate: `frigate/api/auth.py` in [frigate/api](FUNCTIONS.md#frigateapi)
 
 | Feature | Frigate | Sloop | Plan |
 |---|---|---|---|
-| Users, passwords, roles | ✅ | ❌ (listens on this computer only) | Later (needed before LAN or phone access) |
-| TLS | ✅ | ❌ | Later |
+| Users and passwords | ✅ | ✅ (bcrypt, `sloop user` commands, admin created on first start) | |
+| Roles (admin, viewer) | ✅ | ❌ (every user can see everything) | Later |
+| Block repeated wrong passwords | ✅ | ✅ (5 tries per 15 minutes per address) | |
+| TLS | ✅ | ❌ | Next (logins cross the network unencrypted until then) |
 | Reverse proxy auth | ✅ | ❌ | Later |
 
 ## Notifications and integrations
@@ -261,7 +263,7 @@ of memory, which is what Sloop avoids.
 3. **Object detection on CPU:** ONNX model, run only where motion is.
 4. **Tracking and events:** follow objects, and save events with snapshots.
 5. **Review UI:** alerts and detections, timeline playback.
-6. **Login**, then **MQTT and notifications**.
+6. ~~**Login**~~ Done. Then **TLS**, **MQTT and notifications**.
 
 Frigate's code isn't fully mapped here. The counts come from `FUNCTIONS.md`
 (tests left out), and the feature list comes from Frigate's docs

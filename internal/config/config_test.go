@@ -24,6 +24,9 @@ cameras:
 	if !cam.Record.IsEnabled() {
 		t.Error("recording should be enabled by default")
 	}
+	if !c.Auth.IsEnabled() || c.Auth.UsersFile != "sloop-users.json" {
+		t.Errorf("auth defaults not applied: %+v", c.Auth)
+	}
 	if c.Storage.MinFreeBytes() != 5<<30 || c.Storage.MaxSizeBytes() != 0 {
 		t.Errorf("storage limits = %d, %d; want 5 GiB and no cap", c.Storage.MinFreeBytes(), c.Storage.MaxSizeBytes())
 	}

@@ -11,6 +11,11 @@
   body { margin: 0; font: 15px/1.5 system-ui, sans-serif; background: var(--bg); color: var(--fg); }
   header { padding: 16px 20px; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; }
   #disk { font-size: 13px; color: var(--muted); }
+  .right { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
+  #account { display: flex; align-items: baseline; gap: 8px; font-size: 13px; color: var(--muted); }
+  #account[hidden] { display: none; }
+  #account button { font: inherit; color: var(--fg); background: none; border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; min-height: 32px; cursor: pointer; }
+  #account button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
   #warn { margin: 20px 20px 0; padding: 12px 14px; border-radius: 8px; border: 1px solid var(--bad); background: var(--warn-bg); }
   #warn[hidden] { display: none; }
   .usage { margin-left: 6px; }
@@ -32,7 +37,13 @@
 </style>
 </head>
 <body>
-<header><h1>Sloop</h1><span id="disk" aria-live="polite"></span></header>
+<header>
+  <h1>Sloop</h1>
+  <div class="right">
+    <span id="disk" aria-live="polite"></span>
+    <form id="account" method="post" action="/logout" hidden><span id="user"></span><button type="submit">Log out</button></form>
+  </div>
+</header>
 <div id="warn" role="alert" hidden></div>
 <main id="cams"><p class="empty">Loading cameras...</p></main>
 <script>
@@ -98,7 +109,13 @@ function updateStatus(cams) {
 
 async function refresh() {
   try {
-    const cams = await (await fetch("/api/cameras")).json();
+    const res = await fetch("/api/cameras");
+    if (res.status === 401) {
+      // The session ended, for example after a password change.
+      location.href = "/login?next=" + encodeURIComponent(location.pathname);
+      return;
+    }
+    const cams = await res.json();
     if (!root.querySelector(".cam")) {
       root.replaceChildren(...cams.map((cam) => {
         const card = cameraCard(cam);
@@ -116,6 +133,14 @@ async function refresh() {
   }
 }
 
+async function loadUser() {
+  const { user } = await (await fetch("/api/me")).json();
+  if (!user) return; // login is turned off
+  document.getElementById("user").textContent = user;
+  document.getElementById("account").hidden = false;
+}
+
+loadUser();
 refresh();
 setInterval(refresh, 3000);
 </script>

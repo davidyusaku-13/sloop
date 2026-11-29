@@ -1,5 +1,8 @@
 # Local config can contain camera passwords
 /sloop.yml
+# Users and password hashes
+/sloop-users.json
+/sloop-users.json.tmp
 
 # Recordings
 /recordings/

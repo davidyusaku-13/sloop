@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/davidyusaku-13/sloop/internal/auth"
 	"github.com/davidyusaku-13/sloop/internal/camera"
 	"github.com/davidyusaku-13/sloop/internal/record"
 )
@@ -42,6 +43,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/cameras", s.listCameras)
 	mux.HandleFunc("GET /api/cameras/{name}/recordings", s.listRecordings)
 	mux.HandleFunc("GET /api/storage", s.storage)
+	mux.HandleFunc("GET /api/me", s.me)
 	mux.HandleFunc("GET /live/{name}", s.liveStream)
 	mux.HandleFunc("GET /snapshot/{name}", s.snapshot)
 	mux.HandleFunc("GET /recordings/{name}/{file}", s.recording)
@@ -95,6 +97,11 @@ func (s *Server) listRecordings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, segments)
+}
+
+// me returns the logged-in user; the name is empty when login is turned off.
+func (s *Server) me(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]string{"user": auth.UserFrom(r.Context())})
 }
 
 func (s *Server) storage(w http.ResponseWriter, _ *http.Request) {

@@ -26,6 +26,9 @@ It builds Sloop, finds the phone on your network, writes `sloop.yml`, and
 starts the server. Open http://127.0.0.1:5080 for the live view and
 recordings. Recordings are saved as MP4 segments in `recordings/<camera>/`.
 
+On first start, Sloop creates the user `admin` and prints its password once
+in the terminal. Save it, or change it right away (see [Login](#login)).
+
 If the phone gets a new IP address, run `.\start.ps1 -Discover` to find it
 again (this replaces `sloop.yml`). To find cameras without starting the
 server, run `.\sloop.exe discover`.
@@ -47,6 +50,28 @@ It never deletes the segment a camera is still writing. If the disk stays
 full anyway, for example because other files fill it, the web page shows a
 warning. A phone at 1080p records about 8 GB an hour, so lowering the
 resolution in IP Webcam makes recordings last much longer.
+
+## Login
+
+The web page and API need a login. Manage users from a terminal in the Sloop
+folder; a running Sloop picks up changes within a few seconds:
+
+```powershell
+.\sloop.exe user list
+.\sloop.exe user add <name>      # asks for a password, at least 8 characters
+.\sloop.exe user passwd <name>   # also signs that user out everywhere
+.\sloop.exe user remove <name>
+```
+
+Users and password hashes are stored in `sloop-users.json`. Logins last 30
+days. After 5 wrong passwords from one address in 15 minutes, that address
+is blocked for 15 minutes.
+
+To watch from your phone or another PC, set `server.listen` to
+`0.0.0.0:5080` and open `http://<this-pc-ip>:5080`. Sloop doesn't have HTTPS
+yet, so passwords cross your network unencrypted: only do this on a network
+you trust. To turn login off, set `auth.enabled: false` (only sensible when
+Sloop listens on 127.0.0.1).
 
 ## Goals
 
