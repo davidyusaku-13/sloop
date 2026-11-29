@@ -15,17 +15,23 @@ sailing ship: a lighter frigate.
 You need [Go](https://go.dev/dl/) 1.26+ and [ffmpeg](https://ffmpeg.org/) on
 your PATH (on Windows: `winget install Gyan.FFmpeg`).
 
-```sh
-go build -o sloop.exe ./cmd/sloop
-cp sloop.example.yml sloop.yml   # then set your camera's URL
-./sloop.exe
+To use an Android phone as a camera, install IP Webcam, tap **Start server**,
+and keep the phone on the same Wi-Fi as your computer. Then run:
+
+```powershell
+.\start.ps1
 ```
 
-Open http://127.0.0.1:5080 for the live view and recordings. Recordings are
-saved as MP4 segments in `recordings/<camera>/`.
+It builds Sloop, finds the phone on your network, writes `sloop.yml`, and
+starts the server. Open http://127.0.0.1:5080 for the live view and
+recordings. Recordings are saved as MP4 segments in `recordings/<camera>/`.
 
-To use an Android phone as a camera, install IP Webcam, tap **Start server**,
-and use `rtsp://<phone-ip>:8080/h264_opus.sdp` as the camera URL.
+If the phone gets a new IP address, run `.\start.ps1 -Discover` to find it
+again (this replaces `sloop.yml`). To find cameras without starting the
+server, run `.\sloop.exe discover`.
+
+For other cameras, copy `sloop.example.yml` to `sloop.yml` and set the
+camera's RTSP URL.
 
 ## Goals
 
@@ -51,6 +57,7 @@ use Frigate.
 | `cmd/sloop/` | The `sloop` command |
 | `internal/config/` | Loads and validates `sloop.yml` |
 | `internal/camera/` | Runs ffmpeg per camera, restarts it when the stream drops or stalls |
+| `internal/discover/` | Finds IP Webcam phones on the local network |
 | `internal/live/` | Splits the MJPEG preview into frames and shares them with viewers |
 | `internal/record/` | Lists recordings and deletes old ones |
 | `internal/web/` | HTTP API, live view, and the web page |

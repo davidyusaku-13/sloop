@@ -23,6 +23,10 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "discover" {
+		os.Exit(runDiscover(os.Args[2:]))
+	}
+
 	configPath := flag.String("config", "sloop.yml", "path to the config file")
 	debug := flag.Bool("debug", false, "log debug messages")
 	flag.Parse()

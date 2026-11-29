@@ -42,6 +42,22 @@ cameras:
 	}
 }
 
+func TestStarterParses(t *testing.T) {
+	c, err := Parse([]byte(Starter([]string{
+		"rtsp://192.168.1.7:8080/h264_opus.sdp",
+		`rtsp://me:p%40ss%22@192.168.1.8:8080/h264_opus.sdp`,
+	})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Cameras["phone-2"].URL; got != `rtsp://me:p%40ss%22@192.168.1.8:8080/h264_opus.sdp` {
+		t.Errorf("phone-2 url = %s", got)
+	}
+	if c.Cameras["phone"] == nil {
+		t.Error("first camera should be named phone")
+	}
+}
+
 func TestParseRequiresCameras(t *testing.T) {
 	if _, err := Parse([]byte("server: {listen: ':5080'}")); err == nil {
 		t.Fatal("expected an error for a config without cameras")
