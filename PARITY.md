@@ -102,11 +102,12 @@ Frigate: [frigate/record](FUNCTIONS.md#frigaterecord) (66), `storage.py` in
 |---|---|---|---|
 | Continuous recording without re-encoding | ✅ | ✅ (MP4 segments) | |
 | Record audio | ✅ | ✅ (optional) | |
-| Delete recordings after N days | ✅ (per camera) | 🟡 (one global setting) | Next (per camera) |
+| Delete recordings after N days | ✅ (per camera) | ✅ (global, with per-camera overrides) | |
 | Keep only segments with motion or objects | ✅ (`mode: motion`, `active_objects`) | ❌ | **Next** |
 | Longer retention for alerts and detections | ✅ | ❌ | Next |
 | Pre-capture and post-capture around events | ✅ | ❌ | Next |
-| Delete oldest recordings when the disk is nearly full | ✅ | ❌ | **Next** (one phone fills about 8 GB an hour at 1080p) |
+| Delete oldest recordings when the disk is nearly full | ✅ | ✅ (`min_free_gb`, checked every minute) | |
+| Cap the total size of recordings | ❌ | ➕ (`max_size_gb`) | |
 | Recordings database | ✅ (SQLite) | ❌ (reads the folder) | Next |
 | Export a clip or timelapse | ✅ | ❌ | Later |
 | Substream recording with its own retention | ✅ | ❌ | Later |
@@ -205,7 +206,7 @@ Frigate: [frigate/stats](FUNCTIONS.md#frigatestats) (53),
 | Per-camera status | ✅ | 🟡 (online, restart count) | |
 | FPS, CPU, detector speed | ✅ | ❌ | Later |
 | Prometheus metrics | ✅ (`/api/metrics`) | ❌ | Later |
-| Storage use per camera | ✅ | ❌ | Next (with low-disk cleanup) |
+| Storage use per camera | ✅ | ✅ (`/api/storage`, shown in the UI) | |
 
 ## Audio detection
 
@@ -255,8 +256,8 @@ of memory, which is what Sloop avoids.
 
 1. **Motion detection:** port `frigate/motion`, run it on the preview
    frames, and mark segments that contain motion.
-2. **Storage safety:** delete the oldest recordings when the disk is nearly
-   full, and retain per camera.
+2. ~~**Storage safety:** delete the oldest recordings when the disk is nearly
+   full, and retain per camera.~~ Done.
 3. **Object detection on CPU:** ONNX model, run only where motion is.
 4. **Tracking and events:** follow objects, and save events with snapshots.
 5. **Review UI:** alerts and detections, timeline playback.

@@ -5,11 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sloop</title>
 <style>
-  :root { color-scheme: light dark; --bg: #f6f7f8; --card: #fff; --fg: #1b1f24; --muted: #5b6470; --line: #d9dde2; --ok: #1a7f37; --bad: #b42318; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #111418; --card: #1a1f25; --fg: #e8eaed; --muted: #a1a9b3; --line: #2c333b; --ok: #4ac26b; --bad: #f97066; } }
+  :root { color-scheme: light dark; --bg: #f6f7f8; --card: #fff; --fg: #1b1f24; --muted: #5b6470; --line: #d9dde2; --ok: #1a7f37; --bad: #b42318; --warn-bg: #fdecea; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #111418; --card: #1a1f25; --fg: #e8eaed; --muted: #a1a9b3; --line: #2c333b; --ok: #4ac26b; --bad: #f97066; --warn-bg: #3a1d1b; } }
   * { box-sizing: border-box; }
   body { margin: 0; font: 15px/1.5 system-ui, sans-serif; background: var(--bg); color: var(--fg); }
-  header { padding: 16px 20px; border-bottom: 1px solid var(--line); }
+  header { padding: 16px 20px; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; }
+  #disk { font-size: 13px; color: var(--muted); }
+  #warn { margin: 20px 20px 0; padding: 12px 14px; border-radius: 8px; border: 1px solid var(--bad); background: var(--warn-bg); }
+  #warn[hidden] { display: none; }
+  .usage { margin-left: 6px; }
   h1 { margin: 0; font-size: 18px; }
   main { padding: 20px; display: grid; gap: 20px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); }
   .cam { background: var(--card); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
@@ -28,7 +32,8 @@
 </style>
 </head>
 <body>
-<header><h1>Sloop</h1></header>
+<header><h1>Sloop</h1><span id="disk" aria-live="polite"></span></header>
+<div id="warn" role="alert" hidden></div>
 <main id="cams"><p class="empty">Loading cameras...</p></main>
 <script>
 const root = document.getElementById("cams");
@@ -39,7 +44,7 @@ function cameraCard(cam) {
   card.innerHTML = `
     <img alt="Live view of ${cam.name}" src="/live/${encodeURIComponent(cam.name)}">
     <div class="bar"><span class="name"></span><span class="status" aria-live="polite"></span></div>
-    <details><summary>Recordings</summary><ul></ul></details>`;
+    <details><summary>Recordings<span class="usage"></span></summary><ul></ul></details>`;
   card.querySelector(".name").textContent = cam.name;
   card.querySelector("details").addEventListener("toggle", (e) => {
     if (e.target.open) loadRecordings(cam.name, card.querySelector("ul"));
@@ -58,6 +63,28 @@ async function loadRecordings(name, list) {
     li.append(a);
     return li;
   }) : [Object.assign(document.createElement("li"), { className: "empty", textContent: "No recordings yet" })]));
+}
+
+function formatBytes(n) {
+  if (n >= 1024 ** 4) return (n / 1024 ** 4).toFixed(1) + " TB";
+  if (n >= 1024 ** 3) return (n / 1024 ** 3).toFixed(1) + " GB";
+  return Math.round(n / 1024 ** 2) + " MB";
+}
+
+function updateStorage(st) {
+  document.getElementById("disk").textContent =
+    `${formatBytes(st.free_bytes)} free of ${formatBytes(st.total_bytes)}, recordings use ${formatBytes(st.used_bytes)}`;
+  const warn = document.getElementById("warn");
+  warn.hidden = !st.low_space;
+  if (st.low_space) {
+    warn.textContent = `The disk is almost full: ${formatBytes(st.free_bytes)} free, and Sloop keeps at least ` +
+      `${formatBytes(st.min_free_bytes)} free. It has deleted all the recordings it can. Free up space on the disk, ` +
+      `or lower storage.min_free_gb in sloop.yml.`;
+  }
+  for (const card of document.querySelectorAll(".cam")) {
+    const u = st.cameras[card.dataset.cam];
+    card.querySelector(".usage").textContent = u ? `(${formatBytes(u.bytes)})` : "";
+  }
 }
 
 function updateStatus(cams) {
@@ -80,6 +107,7 @@ async function refresh() {
       }));
     }
     updateStatus(cams);
+    updateStorage(await (await fetch("/api/storage")).json());
   } catch {
     for (const el of document.querySelectorAll(".status")) {
       el.className = "status offline";

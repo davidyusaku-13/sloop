@@ -1,0 +1,290 @@
+package record
+
+import (
+	"context"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sort"
+	"sync"
+	"time"
+)
+
+const day = 24 * time.Hour
+
+// Policy decides which recordings the Janitor deletes.
+type Policy struct {
+	Root string
+	// RetainDays applies to cameras without their own setting. 0 keeps everything.
+	RetainDays int
+	// CameraRetainDays holds per-camera overrides. 0 keeps everything.
+	CameraRetainDays map[string]int
+	// MinFree is the free space, in bytes, to keep on the recordings disk.
+	MinFree uint64
+	// MaxSize caps all recordings together, in bytes. 0 means no cap.
+	MaxSize uint64
+}
+
+// Usage is one camera's share of the recordings folder.
+type Usage struct {
+	Bytes    uint64     `json:"bytes"`
+	Segments int        `json:"segments"`
+	Oldest   *time.Time `json:"oldest,omitempty"`
+}
+
+// Status is the result of the latest Janitor pass.
+type Status struct {
+	CheckedAt time.Time        `json:"checked_at"`
+	Free      uint64           `json:"free_bytes"`
+	Total     uint64           `json:"total_bytes"`
+	Used      uint64           `json:"used_bytes"`
+	MinFree   uint64           `json:"min_free_bytes"`
+	MaxSize   uint64           `json:"max_size_bytes"`
+	Cameras   map[string]Usage `json:"cameras"`
+	// LowSpace is true when free space stayed below MinFree after cleanup,
+	// for example because other files fill the disk.
+	LowSpace bool `json:"low_space"`
+}
+
+// Janitor deletes recordings by age, total size, and free disk space.
+type Janitor struct {
+	policy    Policy
+	log       *slog.Logger
+	diskSpace func(string) (free, total uint64, err error)
+
+	mu     sync.Mutex
+	status Status
+}
+
+func NewJanitor(p Policy, log *slog.Logger) *Janitor {
+	return &Janitor{policy: p, log: log, diskSpace: DiskSpace}
+}
+
+// Status returns the result of the latest pass.
+func (j *Janitor) Status() Status {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.status
+}
+
+// Run cleans up every interval until ctx is canceled. Call RunOnce first if
+// you need a pass right away.
+func (j *Janitor) Run(ctx context.Context, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		if err := j.RunOnce(time.Now()); err != nil {
+			j.log.Error("storage cleanup failed", "err", err)
+		}
+	}
+}
+
+type segmentFile struct {
+	camera string
+	path   string
+	start  time.Time
+	mod    time.Time
+	size   uint64
+}
+
+// RunOnce makes one cleanup pass: first by age, then by total size, then by
+// free disk space. The newest segment of each camera is never deleted,
+// because ffmpeg may still be writing it.
+func (j *Janitor) RunOnce(now time.Time) error {
+	byCamera, err := j.scan()
+	if err != nil {
+		return err
+	}
+
+	deleted := 0
+	var deletable []segmentFile
+	for camera, files := range byCamera {
+		keep := files[len(files)-1:]
+		older := files[:len(files)-1]
+		if days := j.retainDays(camera); days > 0 {
+			cutoff := now.Add(-time.Duration(days) * day)
+			var kept []segmentFile
+			for _, f := range older {
+				if f.mod.Before(cutoff) && j.remove(f) {
+					deleted++
+					continue
+				}
+				kept = append(kept, f)
+			}
+			older = kept
+		}
+		byCamera[camera] = append(older, keep...)
+		deletable = append(deletable, older...)
+	}
+	// Oldest first across all cameras.
+	sort.Slice(deletable, func(a, b int) bool { return deletable[a].start.Before(deletable[b].start) })
+
+	used := uint64(0)
+	for _, files := range byCamera {
+		for _, f := range files {
+			used += f.size
+		}
+	}
+	gone := map[string]bool{}
+	next := 0
+	deleteOldest := func() (uint64, bool) {
+		for next < len(deletable) {
+			f := deletable[next]
+			next++
+			if j.remove(f) {
+				gone[f.path] = true
+				deleted++
+				return f.size, true
+			}
+		}
+		return 0, false
+	}
+
+	if j.policy.MaxSize > 0 {
+		for used > j.policy.MaxSize {
+			size, ok := deleteOldest()
+			if !ok {
+				break
+			}
+			used -= size
+		}
+	}
+
+	free, total, err := j.diskSpace(j.policy.Root)
+	if err != nil {
+		return err
+	}
+	for free < j.policy.MinFree {
+		freed := uint64(0)
+		for free+freed < j.policy.MinFree {
+			size, ok := deleteOldest()
+			if !ok {
+				break
+			}
+			used -= size
+			freed += size
+		}
+		if freed == 0 {
+			break
+		}
+		// Measure again instead of trusting file sizes: the disk may round
+		// sizes up to its block size, or other programs may be writing.
+		if free, total, err = j.diskSpace(j.policy.Root); err != nil {
+			return err
+		}
+	}
+
+	st := Status{
+		CheckedAt: now,
+		Free:      free,
+		Total:     total,
+		Used:      used,
+		MinFree:   j.policy.MinFree,
+		MaxSize:   j.policy.MaxSize,
+		Cameras:   map[string]Usage{},
+		LowSpace:  free < j.policy.MinFree,
+	}
+	for camera, files := range byCamera {
+		var u Usage
+		for _, f := range files {
+			if gone[f.path] {
+				continue
+			}
+			u.Bytes += f.size
+			u.Segments++
+			if u.Oldest == nil {
+				start := f.start
+				u.Oldest = &start
+			}
+		}
+		st.Cameras[camera] = u
+	}
+
+	if deleted > 0 {
+		j.log.Info("deleted old recordings", "count", deleted, "free_gb", gb(free))
+	}
+	if st.LowSpace {
+		j.log.Error("disk is still nearly full after deleting recordings",
+			"free_gb", gb(free), "min_free_gb", gb(j.policy.MinFree))
+	}
+
+	j.mu.Lock()
+	j.status = st
+	j.mu.Unlock()
+	return nil
+}
+
+func (j *Janitor) retainDays(camera string) int {
+	if days, ok := j.policy.CameraRetainDays[camera]; ok {
+		return days
+	}
+	return j.policy.RetainDays
+}
+
+// scan returns each camera folder's segments, oldest first. Folders of
+// cameras no longer in the config are included, so they're cleaned up too.
+func (j *Janitor) scan() (map[string][]segmentFile, error) {
+	cams, err := os.ReadDir(j.policy.Root)
+	if os.IsNotExist(err) {
+		return map[string][]segmentFile{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]segmentFile{}
+	for _, cam := range cams {
+		if !cam.IsDir() {
+			continue
+		}
+		dir := filepath.Join(j.policy.Root, cam.Name())
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		var files []segmentFile
+		for _, e := range entries {
+			if e.IsDir() || !IsSegmentName(e.Name()) {
+				continue
+			}
+			info, err := e.Info()
+			if err != nil {
+				continue
+			}
+			start, err := time.ParseInLocation(segmentLayout, e.Name()[:15], time.Local)
+			if err != nil {
+				continue
+			}
+			files = append(files, segmentFile{
+				camera: cam.Name(),
+				path:   filepath.Join(dir, e.Name()),
+				start:  start,
+				mod:    info.ModTime(),
+				size:   uint64(info.Size()),
+			})
+		}
+		if len(files) == 0 {
+			continue
+		}
+		sort.Slice(files, func(a, b int) bool { return files[a].start.Before(files[b].start) })
+		out[cam.Name()] = files
+	}
+	return out, nil
+}
+
+func (j *Janitor) remove(f segmentFile) bool {
+	if err := os.Remove(f.path); err != nil {
+		// Usually a file that another program (a video player) has open.
+		j.log.Debug("cannot delete recording", "path", f.path, "err", err)
+		return false
+	}
+	return true
+}
+
+func gb(bytes uint64) float64 {
+	return float64(bytes*10/(1<<30)) / 10
+}

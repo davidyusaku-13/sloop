@@ -20,7 +20,13 @@ server:
 storage:
   path: recordings
   # Delete recordings older than this many days. 0 keeps everything.
+  # A camera can override it with record.retain_days.
   retain_days: 3
+  # Keep at least this much space free on the disk. When free space drops
+  # below it, Sloop deletes the oldest recordings first.
+  min_free_gb: 5
+  # Cap all recordings together. 0 means no cap.
+  max_size_gb: 0
 
 cameras:
 `)

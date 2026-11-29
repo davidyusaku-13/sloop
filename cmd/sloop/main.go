@@ -52,6 +52,21 @@ func run(configPath string, log *slog.Logger) error {
 		return errors.New("ffmpeg not found on PATH; install it (for example `winget install Gyan.FFmpeg`) and try again")
 	}
 
+	if err := os.MkdirAll(cfg.Storage.Path, 0o755); err != nil {
+		return fmt.Errorf("create storage folder: %w", err)
+	}
+	janitor := record.NewJanitor(record.Policy{
+		Root:             cfg.Storage.Path,
+		RetainDays:       cfg.Storage.RetainDays,
+		CameraRetainDays: cfg.CameraRetainDays(),
+		MinFree:          cfg.Storage.MinFreeBytes(),
+		MaxSize:          cfg.Storage.MaxSizeBytes(),
+	}, log)
+	// Clean up once before cameras start, in case the disk is already full.
+	if err := janitor.RunOnce(time.Now()); err != nil {
+		return fmt.Errorf("check storage: %w", err)
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -62,11 +77,11 @@ func run(configPath string, log *slog.Logger) error {
 		cams = append(cams, cam)
 		wg.Go(func() { cam.Run(ctx) })
 	}
-	wg.Go(func() { record.RunRetention(ctx, cfg.Storage.Path, cfg.Storage.RetainDays, 10*time.Minute, log) })
+	wg.Go(func() { janitor.Run(ctx, time.Minute) })
 
 	srv := &http.Server{
 		Addr:              cfg.Server.Listen,
-		Handler:           web.New(cams, log).Handler(),
+		Handler:           web.New(cams, janitor, log).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		// Requests share ctx, so live view streams end when Sloop stops.
 		BaseContext: func(net.Listener) context.Context { return ctx },

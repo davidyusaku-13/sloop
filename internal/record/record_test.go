@@ -20,30 +20,6 @@ func touch(t *testing.T, path string, mod time.Time) {
 	}
 }
 
-func TestPruneDeletesOnlyOldSegments(t *testing.T) {
-	root := t.TempDir()
-	now := time.Now()
-	old := filepath.Join(root, "phone", "20260101-000000.mp4")
-	fresh := filepath.Join(root, "phone", "20260102-000000.mp4")
-	other := filepath.Join(root, "phone", "notes.txt")
-	touch(t, old, now.Add(-72*time.Hour))
-	touch(t, fresh, now.Add(-time.Hour))
-	touch(t, other, now.Add(-72*time.Hour))
-
-	n, err := Prune(root, 48*time.Hour, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n != 1 {
-		t.Fatalf("deleted %d, want 1", n)
-	}
-	for path, want := range map[string]bool{old: false, fresh: true, other: true} {
-		if _, err := os.Stat(path); (err == nil) != want {
-			t.Errorf("%s exists = %v, want %v", filepath.Base(path), err == nil, want)
-		}
-	}
-}
-
 func TestListNewestFirst(t *testing.T) {
 	dir := t.TempDir()
 	touch(t, filepath.Join(dir, "20260101-000000.mp4"), time.Now())

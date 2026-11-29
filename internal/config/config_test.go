@@ -24,6 +24,30 @@ cameras:
 	if !cam.Record.IsEnabled() {
 		t.Error("recording should be enabled by default")
 	}
+	if c.Storage.MinFreeBytes() != 5<<30 || c.Storage.MaxSizeBytes() != 0 {
+		t.Errorf("storage limits = %d, %d; want 5 GiB and no cap", c.Storage.MinFreeBytes(), c.Storage.MaxSizeBytes())
+	}
+}
+
+func TestParseStorageLimits(t *testing.T) {
+	c, err := Parse([]byte(`
+storage: {retain_days: 3, min_free_gb: 0, max_size_gb: 1.5}
+cameras:
+  phone: {url: rtsp://x, record: {retain_days: 7}}
+  door: {url: rtsp://y}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Storage.MinFreeBytes() != 0 {
+		t.Error("min_free_gb: 0 should turn the free-space check off, not fall back to the default")
+	}
+	if c.Storage.MaxSizeBytes() != 3<<29 {
+		t.Errorf("max size = %d, want 1.5 GiB", c.Storage.MaxSizeBytes())
+	}
+	if got := c.CameraRetainDays(); len(got) != 1 || got["phone"] != 7 {
+		t.Errorf("camera retain days = %v, want only phone: 7", got)
+	}
 }
 
 func TestParseRejectsBadConfig(t *testing.T) {

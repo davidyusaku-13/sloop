@@ -2,10 +2,7 @@
 package record
 
 import (
-	"context"
-	"log/slog"
 	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"time"
@@ -52,64 +49,4 @@ func List(dir string) ([]Segment, error) {
 	}
 	sort.Slice(segments, func(i, j int) bool { return segments[i].Start.After(segments[j].Start) })
 	return segments, nil
-}
-
-// Prune deletes segments in each camera folder under root that were last
-// written more than retain ago, and returns how many it deleted.
-func Prune(root string, retain time.Duration, now time.Time) (int, error) {
-	cutoff := now.Add(-retain)
-	cams, err := os.ReadDir(root)
-	if os.IsNotExist(err) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, err
-	}
-	deleted := 0
-	for _, cam := range cams {
-		if !cam.IsDir() {
-			continue
-		}
-		dir := filepath.Join(root, cam.Name())
-		files, err := os.ReadDir(dir)
-		if err != nil {
-			continue
-		}
-		for _, f := range files {
-			if f.IsDir() || !IsSegmentName(f.Name()) {
-				continue
-			}
-			info, err := f.Info()
-			if err != nil || !info.ModTime().Before(cutoff) {
-				continue
-			}
-			if os.Remove(filepath.Join(dir, f.Name())) == nil {
-				deleted++
-			}
-		}
-	}
-	return deleted, nil
-}
-
-// RunRetention prunes old segments every interval until ctx is canceled.
-func RunRetention(ctx context.Context, root string, retainDays int, interval time.Duration, log *slog.Logger) {
-	if retainDays <= 0 {
-		return
-	}
-	retain := time.Duration(retainDays) * 24 * time.Hour
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		n, err := Prune(root, retain, time.Now())
-		if err != nil {
-			log.Error("retention failed", "err", err)
-		} else if n > 0 {
-			log.Info("deleted old recordings", "count", n)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
 }

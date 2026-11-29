@@ -21,13 +21,14 @@ var indexHTML []byte
 const onlineWindow = 10 * time.Second
 
 type Server struct {
+	janitor *record.Janitor
 	cameras map[string]*camera.Camera
 	order   []string
 	log     *slog.Logger
 }
 
-func New(cams []*camera.Camera, log *slog.Logger) *Server {
-	s := &Server{cameras: make(map[string]*camera.Camera), log: log}
+func New(cams []*camera.Camera, janitor *record.Janitor, log *slog.Logger) *Server {
+	s := &Server{cameras: make(map[string]*camera.Camera), janitor: janitor, log: log}
 	for _, c := range cams {
 		s.cameras[c.Config.Name] = c
 		s.order = append(s.order, c.Config.Name)
@@ -40,6 +41,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /{$}", s.index)
 	mux.HandleFunc("GET /api/cameras", s.listCameras)
 	mux.HandleFunc("GET /api/cameras/{name}/recordings", s.listRecordings)
+	mux.HandleFunc("GET /api/storage", s.storage)
 	mux.HandleFunc("GET /live/{name}", s.liveStream)
 	mux.HandleFunc("GET /snapshot/{name}", s.snapshot)
 	mux.HandleFunc("GET /recordings/{name}/{file}", s.recording)
@@ -93,6 +95,10 @@ func (s *Server) listRecordings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, segments)
+}
+
+func (s *Server) storage(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, s.janitor.Status())
 }
 
 func (s *Server) snapshot(w http.ResponseWriter, r *http.Request) {
