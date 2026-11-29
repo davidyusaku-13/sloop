@@ -11,6 +11,11 @@ object Status {
         val url: String? = null,
         val viewers: Int = 0,
         val detail: String = "",
+        /** Uptime and restarts, while running. */
+        val health: String = "",
+        /** A problem the service is recovering from, while running. */
+        val problem: String? = null,
+        /** Why the service stopped. */
         val error: String? = null,
     )
 

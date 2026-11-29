@@ -10,6 +10,9 @@
     <string name="stopped_error">Stopped: %1$s</string>
     <string name="need_camera">Sloop Camera needs the camera permission to stream.</string>
     <string name="hint">Start streaming, then run "sloop discover" on your PC, or add the address shown here to sloop.yml. Streaming keeps going with the screen off.</string>
+    <string name="recovering">Camera problem: %1$s</string>
+    <string name="battery_text">Battery optimization is on for Sloop Camera. With the screen off, Android may cut its network and viewers lose the picture.</string>
+    <string name="battery_button">Turn off battery optimization</string>
     <plurals name="viewers">
         <item quantity="one">Streaming to %1$d viewer</item>
         <item quantity="other">Streaming to %1$d viewers</item>

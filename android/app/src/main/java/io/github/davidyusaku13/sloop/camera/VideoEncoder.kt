@@ -21,6 +21,7 @@ class VideoEncoder(
     private val fps: Int,
     private val bitrate: Int,
     private val hub: FrameHub,
+    private val onError: (String) -> Unit,
 ) {
     private val thread = HandlerThread("encoder").apply { start() }
     private val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
@@ -69,6 +70,14 @@ class VideoEncoder(
             codec.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) })
         } catch (e: IllegalStateException) {
             // stopping
+        }
+    }
+
+    /** Changes the bitrate without restarting the encoder. */
+    fun setBitrate(bps: Int) {
+        try {
+            codec.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bps) })
+        } catch (e: IllegalStateException) {
         }
     }
 
@@ -127,7 +136,7 @@ class VideoEncoder(
 
         override fun onError(codec: MediaCodec, e: MediaCodec.CodecException) {
             Log.e(TAG, "encoder error", e)
-            Status.update { it.copy(error = "Encoder error: ${e.diagnosticInfo}") }
+            onError("Encoder error ${e.diagnosticInfo}")
         }
 
         override fun onOutputFormatChanged(codec: MediaCodec, format: MediaFormat) {

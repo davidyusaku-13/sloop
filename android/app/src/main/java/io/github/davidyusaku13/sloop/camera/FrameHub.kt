@@ -1,5 +1,6 @@
 package io.github.davidyusaku13.sloop.camera
 
+import android.os.SystemClock
 import java.util.concurrent.CopyOnWriteArrayList
 
 /** Hands encoded frames from the encoder to every viewer. */
@@ -30,8 +31,25 @@ class FrameHub {
         sps!! to pps!!
     }
 
+    /** When the last frame arrived, in [SystemClock.elapsedRealtime] time. 0 before the first. */
+    @Volatile
+    var lastFrameAt = 0L
+        private set
+
+    fun resetFrameClock() {
+        lastFrameAt = 0L
+    }
+
     fun publish(frame: Frame) {
+        lastFrameAt = now()
         for (s in sinks) s(frame)
+    }
+
+    // SystemClock isn't there in plain JVM unit tests.
+    private fun now(): Long = try {
+        SystemClock.elapsedRealtime()
+    } catch (e: RuntimeException) {
+        System.nanoTime() / 1_000_000
     }
 
     fun add(sink: (Frame) -> Unit) = sinks.add(sink)
