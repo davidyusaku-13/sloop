@@ -4,6 +4,12 @@ on:
   push:
     branches: [port]
   pull_request:
+  # Weekly, so newly published Go vulnerabilities show up even without a push.
+  # Mondays at 02:17 UTC (09:17 in Jakarta); an odd minute avoids the busy top of the hour.
+  schedule:
+    - cron: "17 2 * * 1"
+  # Lets you start a run by hand from the Actions tab.
+  workflow_dispatch:
 
 # Read-only token: CI only reads the code.
 permissions:
