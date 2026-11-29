@@ -1,5 +1,7 @@
 # Sloop
 
+[![CI](https://github.com/davidyusaku-13/sloop/actions/workflows/ci.yml/badge.svg?branch=port)](https://github.com/davidyusaku-13/sloop/actions/workflows/ci.yml)
+
 A lightweight network video recorder (NVR) with local AI object detection,
 written in Go.
 
