@@ -12,4 +12,4 @@ require (
 	golang.org/x/term v0.48.0
 )
 
-require github.com/coder/websocket v1.8.15 // indirect
+require github.com/coder/websocket v1.8.15
