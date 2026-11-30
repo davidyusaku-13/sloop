@@ -262,3 +262,63 @@ cameras:
 		}
 	}
 }
+
+func TestZones(t *testing.T) {
+	cfg, err := Parse([]byte(`
+cameras:
+  phone:
+    url: rtsp://10.0.0.2:8554/camera
+    detect:
+      objects: [person, car]
+    zones:
+      doorway:
+        friendly_name: Front door
+        coordinates: 0.1,0.5,0.4,0.5,0.4,1,0.1,1
+        objects: person
+      driveway:
+        coordinates: ["0.5,0.5", "1,0.5", "1,1"]
+        inertia: 5
+        loitering_time: 10
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	z := cfg.Cameras["phone"].Zones
+	if d := z["doorway"]; d.FriendlyName != "Front door" || len(d.Coordinates) != 4 || d.Inertia != 3 || len(d.Objects) != 1 || d.Objects[0] != "person" || !d.IsEnabled() {
+		t.Errorf("doorway = %+v", d)
+	}
+	if d := z["driveway"]; len(d.Coordinates) != 3 || d.Coordinates[1] != (Point{1, 0.5}) || d.Inertia != 5 || d.LoiteringTime != 10 {
+		t.Errorf("driveway = %+v", d)
+	}
+
+	for yaml, want := range map[string]string{
+		"Front Door: {coordinates: '0,0,1,0,1,1'}":               "zone names must be",
+		"door: {objects: person}":                                "needs coordinates",
+		"door: {coordinates: '0,0,1,0,1,1', objects: [dog]}":     "isn't in detect.objects",
+		"door: {coordinates: '0,0,1,0,1,1', inertia: -1}":        "inertia must be",
+		"door: {coordinates: '0,0,2,0,1,1'}":                     "values must be from 0 to 1",
+		"door: {coordinates: '0,0,1,0,1,1', loitering_time: -5}": "loitering_time must be",
+	} {
+		_, err := Parse([]byte(`
+cameras:
+  phone:
+    url: rtsp://10.0.0.2:8554/camera
+    zones:
+      ` + yaml + `
+`))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: error %v, want one mentioning %q", yaml, err, want)
+		}
+	}
+	_, err = Parse([]byte(`
+cameras:
+  phone:
+    url: rtsp://10.0.0.2:8554/camera
+    detect: {enabled: false}
+    zones:
+      door: {coordinates: '0,0,1,0,1,1'}
+`))
+	if err == nil || !strings.Contains(err.Error(), "zones need object detection") {
+		t.Errorf("zones without detection: %v", err)
+	}
+}

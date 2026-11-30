@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -352,7 +353,7 @@ func TestObjectsKeepBoxSnapshotAndRecording(t *testing.T) {
 	c.Sync(ctx, root, minute(segLen))
 	box := &Box{X: 0.1, Y: 0.2, W: 0.3, H: 0.4}
 	start := base.Add(segLen + 12500*time.Millisecond)
-	if err := c.AddObject(ctx, "phone", ObjectPeriod{ID: "20261128-235912-abcdef", Label: "person", Start: start, End: start.Add(5 * time.Second), Score: 0.8, Box: box, Snapshot: true}); err != nil {
+	if err := c.AddObject(ctx, "phone", ObjectPeriod{ID: "20261128-235912-abcdef", Label: "person", Start: start, End: start.Add(5 * time.Second), Score: 0.8, Box: box, Snapshot: true, Zones: []string{"doorway", "path"}}); err != nil {
 		t.Fatal(err)
 	}
 	// Not indexed yet: in the segment still being written.
@@ -373,7 +374,7 @@ func TestObjectsKeepBoxSnapshotAndRecording(t *testing.T) {
 		t.Errorf("late object = %+v, want no recording, box or snapshot", got[0])
 	}
 	p := got[1]
-	if p.ID != "20261128-235912-abcdef" || p.Box == nil || *p.Box != *box || !p.Snapshot {
+	if p.ID != "20261128-235912-abcdef" || p.Box == nil || *p.Box != *box || !p.Snapshot || strings.Join(p.Zones, ",") != "doorway,path" || len(got[0].Zones) != 0 || got[0].Zones == nil {
 		t.Errorf("object = %+v", p)
 	}
 	if p.Recording == nil || p.Recording.File != base.Add(segLen).Format("20060102-150405")+".mp4" || p.Recording.Offset != 12.5 {

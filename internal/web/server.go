@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -110,11 +112,20 @@ type cameraStatus struct {
 	Motion *motionStatus `json:"motion"`
 	// Objects is null when object detection is off or unavailable.
 	Objects *objectStatus `json:"objects"`
+	Zones   []zoneStatus  `json:"zones"`
 }
 
 type objectStatus struct {
 	Labels []string      `json:"labels"` // what's looked for
 	Seen   []detect.Seen `json:"seen"`   // what's in view now
+}
+
+type zoneStatus struct {
+	Name         string         `json:"name"`
+	FriendlyName string         `json:"friendly_name,omitempty"`
+	Enabled      bool           `json:"enabled"`
+	Polygon      []config.Point `json:"polygon"`
+	Objects      []string       `json:"objects"` // empty means all
 }
 
 type motionStatus struct {
@@ -167,6 +178,15 @@ func (s *Server) cameraStatuses() []cameraStatus {
 				seen = []detect.Seen{}
 			}
 			st.Objects = &objectStatus{Labels: c.Config.Detect.Objects, Seen: seen}
+		}
+		st.Zones = []zoneStatus{}
+		for _, name := range slices.Sorted(maps.Keys(c.Config.Zones)) {
+			if z := c.Config.Zones[name]; z != nil {
+				st.Zones = append(st.Zones, zoneStatus{
+					Name: name, FriendlyName: z.FriendlyName, Enabled: z.IsEnabled(),
+					Polygon: z.Coordinates, Objects: append([]string{}, z.Objects...),
+				})
+			}
 		}
 		out = append(out, st)
 	}

@@ -101,7 +101,8 @@ Frigate: [frigate/track](FUNCTIONS.md#frigatetrack) (63)
 | Feature | Frigate | Sloop | Plan |
 |---|---|---|---|
 | Follow an object across frames | ✅ (Norfair by default, or centroid) | ✅ (port of the centroid tracker; every detection is used, and centers more than 0.3 of the frame apart never match) | Norfair later, if needed |
-| Zones (only alert when an object enters an area) | ✅ | ❌ | Next |
+| Zones (only alert when an object enters an area) | ✅ | ✅ (Frigate's format: `coordinates`, `objects`, `inertia`, `loitering_time`, `friendly_name`, `enabled`; the bottom center of the box must be inside; drawn on the Masks and zones page) | |
+| Zone filters, speed zones (`filters`, `distances`, `speed_threshold`) | ✅ | ❌ | Later |
 | Object masks | ✅ | ❌ | Later |
 | Loitering time and speed estimation | ✅ | ❌ | Later |
 

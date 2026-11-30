@@ -32,7 +32,7 @@ var errNewerSchema = errors.New("made by a newer version of Sloop")
 
 // schemaVersion is stored in SQLite's user_version. Bump it with a new entry
 // in migrations when the schema changes.
-const schemaVersion = 4
+const schemaVersion = 5
 
 var migrations = []string{
 	// 1: segments.
@@ -71,6 +71,8 @@ var migrations = []string{
 	ALTER TABLE objects ADD COLUMN snapshot INTEGER NOT NULL DEFAULT 0;
 	UPDATE objects SET id = strftime('%Y%m%d-%H%M%S', start_ms / 1000, 'unixepoch', 'localtime') || '-' || printf('%06x', rowid);
 	CREATE UNIQUE INDEX objects_camera_id ON objects (camera, id);`,
+	// 5: the zones each tracked object entered, comma separated.
+	`ALTER TABLE objects ADD COLUMN zones TEXT NOT NULL DEFAULT '';`,
 }
 
 // Segment is one recorded file.
@@ -99,6 +101,8 @@ type ObjectPeriod struct {
 	Box *Box `json:"box"`
 	// Snapshot is true when a snapshot of the object was saved.
 	Snapshot bool `json:"snapshot"`
+	// Zones are the zones the object entered, in order.
+	Zones []string `json:"zones"`
 	// Recording is the segment the object first appears in, once it's
 	// indexed, and how many seconds into it. Only listing fills it in.
 	Recording *RecordingAt `json:"recording"`
@@ -454,9 +458,9 @@ func (c *Catalog) AddObject(ctx context.Context, camera string, p ObjectPeriod) 
 		x, y, w, h = nullFloat(b.X), nullFloat(b.Y), nullFloat(b.W), nullFloat(b.H)
 	}
 	_, err := c.db.ExecContext(ctx,
-		`INSERT INTO objects (camera, id, label, start_ms, end_ms, score, box_x, box_y, box_w, box_h, snapshot)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		camera, p.ID, p.Label, p.Start.UnixMilli(), p.End.UnixMilli(), p.Score, x, y, w, h, p.Snapshot)
+		`INSERT INTO objects (camera, id, label, start_ms, end_ms, score, box_x, box_y, box_w, box_h, snapshot, zones)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		camera, p.ID, p.Label, p.Start.UnixMilli(), p.End.UnixMilli(), p.Score, x, y, w, h, p.Snapshot, strings.Join(p.Zones, ","))
 	return err
 }
 
@@ -470,7 +474,7 @@ const objectRecording = `(SELECT s.file || '|' || s.start_ms FROM segments s WHE
 // Objects returns a camera's tracked objects that overlap [from, to), newest
 // first, with the same rules for from, to and limit as Motion.
 func (c *Catalog) Objects(ctx context.Context, camera string, from, to time.Time, limit int) ([]ObjectPeriod, error) {
-	q := "SELECT id, label, start_ms, end_ms, score, box_x, box_y, box_w, box_h, snapshot, " + objectRecording + " FROM objects WHERE camera = ?"
+	q := "SELECT id, label, start_ms, end_ms, score, box_x, box_y, box_w, box_h, snapshot, zones, " + objectRecording + " FROM objects WHERE camera = ?"
 	args := []any{camera}
 	if !from.IsZero() {
 		q += " AND end_ms >= ?"
@@ -496,8 +500,13 @@ func (c *Catalog) Objects(ctx context.Context, camera string, from, to time.Time
 		var startMs, endMs int64
 		var x, y, w, h sql.NullFloat64
 		var rec sql.NullString
-		if err := rows.Scan(&p.ID, &p.Label, &startMs, &endMs, &p.Score, &x, &y, &w, &h, &p.Snapshot, &rec); err != nil {
+		var zones string
+		if err := rows.Scan(&p.ID, &p.Label, &startMs, &endMs, &p.Score, &x, &y, &w, &h, &p.Snapshot, &zones, &rec); err != nil {
 			return nil, err
+		}
+		p.Zones = []string{}
+		if zones != "" {
+			p.Zones = strings.Split(zones, ",")
 		}
 		p.Start, p.End = time.UnixMilli(startMs), time.UnixMilli(endMs)
 		if x.Valid && y.Valid && w.Valid && h.Valid {
@@ -571,6 +580,9 @@ func (c *Catalog) pruneMotion(ctx context.Context, root string) error {
 		}
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err // deleting the rows now would leave their snapshots behind
+	}
 	for _, table := range []string{"motion", "objects"} {
 		if _, err := c.db.ExecContext(ctx, "DELETE FROM "+table+fmt.Sprintf(before, table)); err != nil {
 			return err

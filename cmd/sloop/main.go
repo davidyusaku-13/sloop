@@ -8,12 +8,14 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -163,6 +165,7 @@ func run(configPath string, log *slog.Logger) error {
 				cam.Objects = detect.NewWatcher(name, detect.Settings{
 					FPS: d.FPS, Objects: d.Objects, MinScore: d.MinScore,
 					OffDelay: time.Duration(d.OffDelay) * time.Second, Filters: filters,
+					Zones: detectZones(cc),
 				}, cam.Live, cam.Motion, model, bus, log)
 				recordDir := cam.RecordDir
 				cam.Objects.OnEnd = func(p detect.EndData) {
@@ -177,7 +180,7 @@ func run(configPath string, log *slog.Logger) error {
 					b := p.Best
 					if err := cat.AddObject(context.Background(), name, catalog.ObjectPeriod{
 						ID: p.ID, Label: p.Label, Start: p.Start, End: p.End, Score: b.Score,
-						Box: &catalog.Box{X: b.X, Y: b.Y, W: b.W, H: b.H}, Snapshot: saved,
+						Box: &catalog.Box{X: b.X, Y: b.Y, W: b.W, H: b.H}, Snapshot: saved, Zones: p.Zones,
 					}); err != nil {
 						log.Error("saving a tracked object failed", "camera", name, "err", err)
 					}
@@ -326,4 +329,25 @@ func segmentLengths(cfg *config.Config) catalog.SegmentLength {
 		}
 		return time.Minute
 	}
+}
+
+// detectZones turns a camera's enabled zones into the detector's, in name
+// order. loitering_time is counted in checked frames, as in Frigate.
+func detectZones(cc *config.Camera) []detect.Zone {
+	var out []detect.Zone
+	for _, name := range slices.Sorted(maps.Keys(cc.Zones)) {
+		z := cc.Zones[name]
+		if z == nil || !z.IsEnabled() {
+			continue
+		}
+		poly := make([]detect.Point, len(z.Coordinates))
+		for i, p := range z.Coordinates {
+			poly[i] = detect.Point{X: p.X, Y: p.Y}
+		}
+		out = append(out, detect.Zone{
+			Name: name, Polygon: poly, Objects: z.Objects, Inertia: z.Inertia,
+			LoiterFrames: z.LoiteringTime * cc.Detect.FPS,
+		})
+	}
+	return out
 }

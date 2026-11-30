@@ -26,6 +26,8 @@ type Settings struct {
 	OffDelay time.Duration
 	// Filters override MinScore and limit box sizes per label.
 	Filters map[string]Filter
+	// Zones are the camera's enabled zones.
+	Zones []Zone
 }
 
 // Filter is Frigate's per-label object filter. Areas are shares of the
@@ -83,9 +85,21 @@ type EndData struct {
 	Start time.Time `json:"start"`
 	End   time.Time `json:"end"`
 	Best  Object    `json:"best"`
+	// Zones are the zones the object entered, in order.
+	Zones []string `json:"zones"`
 	// Snapshot is the preview frame (JPEG) Best was found in. It's only
 	// passed to OnEnd, not published.
 	Snapshot []byte `json:"-"`
+}
+
+// UpdateData is the Data of an object.update event, published when the
+// zones an object is in change.
+type UpdateData struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	// CurrentZones are the zones it's in now; EnteredZones all it has been in.
+	CurrentZones []string `json:"current_zones"`
+	EnteredZones []string `json:"entered_zones"`
 }
 
 // Seen is an object in view now.
@@ -94,6 +108,8 @@ type Seen struct {
 	Label string    `json:"label"`
 	Score float64   `json:"score"`
 	Since time.Time `json:"since"`
+	// Zones are the zones it's in now.
+	Zones []string `json:"zones"`
 }
 
 // Watcher runs object detection on a camera's preview while there's
@@ -180,7 +196,39 @@ func (w *Watcher) observe(at time.Time, frame []byte, objs []Object) {
 	for _, t := range gone {
 		w.end(t, at)
 	}
+	w.checkZones(at)
 	w.publishSeen()
+}
+
+// checkZones updates each confirmed object's zones for a checked frame, and
+// publishes object.update when the zones it's in change.
+func (w *Watcher) checkZones(at time.Time) {
+	if len(w.s.Zones) == 0 {
+		return
+	}
+	for _, t := range w.tracker.objs {
+		if !t.confirmed {
+			continue
+		}
+		before := t.zones.current
+		entered := updateZones(t, w.s.Zones, t.last.Equal(at))
+		if entered {
+			w.log.Info("object entered a zone", "label", t.label, "id", t.id, "zone", t.zones.entered[len(t.zones.entered)-1])
+		}
+		if !slices.Equal(before, t.zones.current) {
+			w.bus.Publish(events.Event{Type: events.ObjectUpdate, Camera: w.camera, Time: at, Data: UpdateData{
+				ID: t.id, Label: t.label,
+				CurrentZones: nonNil(slices.Clone(t.zones.current)), EnteredZones: nonNil(slices.Clone(t.zones.entered)),
+			}})
+		}
+	}
+}
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
 }
 
 // expire ends the objects not seen for OffDelay.
@@ -199,7 +247,7 @@ func (w *Watcher) endAll(now time.Time) {
 }
 
 func (w *Watcher) end(t *tracked, now time.Time) {
-	data := EndData{ID: t.id, Label: t.label, Start: t.start, End: t.last, Best: t.best, Snapshot: t.bestFrame}
+	data := EndData{ID: t.id, Label: t.label, Start: t.start, End: t.last, Best: t.best, Zones: nonNil(slices.Clone(t.zones.entered)), Snapshot: t.bestFrame}
 	w.log.Info("object gone", "label", t.label, "id", t.id, "lasted", data.End.Sub(data.Start).Round(time.Second), "best_score", round2(t.best.Score))
 	if w.OnEnd != nil {
 		w.OnEnd(data)
@@ -212,7 +260,7 @@ func (w *Watcher) publishSeen() {
 	var seen []Seen
 	for _, t := range w.tracker.objs {
 		if t.confirmed {
-			seen = append(seen, Seen{ID: t.id, Label: t.label, Score: t.best.Score, Since: t.start})
+			seen = append(seen, Seen{ID: t.id, Label: t.label, Score: t.best.Score, Since: t.start, Zones: nonNil(slices.Clone(t.zones.current))})
 		}
 	}
 	sort.Slice(seen, func(a, b int) bool { return seen[a].Score > seen[b].Score })

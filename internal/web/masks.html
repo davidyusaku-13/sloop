@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Motion masks - Sloop</title>
+<title>Masks and zones - Sloop</title>
 <link rel="stylesheet" href="/style.css">
 <script src="/nav.js"></script>
 <style>
@@ -12,7 +12,8 @@
   .stage img { display: block; width: 100%; height: auto; }
   .stage svg { position: absolute; inset: 0; width: 100%; height: 100%; }
   .existing { fill: rgb(220 38 38 / 0.35); stroke: #ef4444; stroke-width: 2; vector-effect: non-scaling-stroke; }
-  .existing.off { fill: none; stroke-dasharray: 6 4; }
+  .existing.off, .zone.off { fill: none; stroke-dasharray: 6 4; }
+  .zone { fill: rgb(217 119 6 / 0.3); stroke: #f59e0b; stroke-width: 2; vector-effect: non-scaling-stroke; }
   .drawing { fill: rgb(59 130 246 / 0.35); stroke: #60a5fa; stroke-width: 2; vector-effect: non-scaling-stroke; }
   .drawing.open { fill: none; }
   .vertex { fill: #fff; stroke: #2563eb; stroke-width: 2; vector-effect: non-scaling-stroke; }
@@ -34,23 +35,31 @@
     <a href="/">Cameras</a>
     <a href="/users" id="nav-users" hidden>Users</a>
     <a href="/account">Account</a>
-    <a href="/masks">Masks</a>
+    <a href="/masks">Masks and zones</a>
     <a href="/latency">Delay test</a>
     <span class="who" id="who"></span>
     <form method="post" action="/logout"><button type="submit">Log out</button></form>
   </nav>
 </header>
 <main class="page masks">
-  <h1>Motion masks</h1>
-  <p class="hint">Motion inside a mask is ignored, for example a screen, a road, or trees in the wind. Click the
-    picture to place the corners of a mask, then copy the result into <code>sloop.yml</code> and restart Sloop.</p>
+  <h1>Masks and zones</h1>
+  <p class="hint">Motion inside a <strong>mask</strong> is ignored, for example a screen, a road, or trees in the wind.
+    A <strong>zone</strong> is an area objects can enter, like a doorway: an object is in it when the bottom of its
+    box, where a person's feet are, is inside. Click the picture to place the corners, then copy the result into
+    <code>sloop.yml</code> and restart Sloop.</p>
 
   <div class="controls">
     <label>Camera
       <select id="cam"></select>
     </label>
-    <label>Mask name
-      <input id="name" value="mask_1" pattern="[A-Za-z0-9_-]+" autocomplete="off" spellcheck="false">
+    <label>Draw
+      <select id="kind">
+        <option value="mask">Motion mask</option>
+        <option value="zone">Zone</option>
+      </select>
+    </label>
+    <label><span id="name-label">Mask name</span>
+      <input id="name" value="mask_1" pattern="[a-z0-9_-]+" autocomplete="off" spellcheck="false">
     </label>
   </div>
   <p class="msg error" id="error" role="alert" hidden></p>
@@ -61,12 +70,13 @@
   </div>
   <div class="legend">
     <span><span class="swatch" style="background: rgb(220 38 38 / 0.5)"></span>Masks in sloop.yml</span>
+    <span><span class="swatch" style="background: rgb(217 119 6 / 0.5)"></span>Zones in sloop.yml</span>
     <span><span class="swatch" style="border: 2px dashed #ef4444"></span>Turned off</span>
-    <span><span class="swatch" style="background: rgb(59 130 246 / 0.5)"></span>The mask you're drawing</span>
+    <span><span class="swatch" style="background: rgb(59 130 246 / 0.5)"></span>What you're drawing</span>
   </div>
 
   <section class="card">
-    <h2>Your mask</h2>
+    <h2 id="yours">Your mask</h2>
     <div class="row">
       <button type="button" id="undo">Undo last corner</button>
       <button type="button" id="next">Start another shape</button>
@@ -87,7 +97,8 @@
   await window.sloopMe;
   const $ = (id) => document.getElementById(id);
   const select = $("cam"), live = $("live"), svg = $("overlay"), coords = $("coords");
-  const nameInput = $("name"), yaml = $("yaml"), status = $("status"), error = $("error");
+  const nameInput = $("name"), yaml = $("yaml"), status = $("status"), error = $("error"), kind = $("kind");
+  const isZone = () => kind.value === "zone";
   let cams = [];
   // shapes is the mask being drawn: a list of polygons, each a list of [x, y].
   let shapes = [[]];
@@ -107,6 +118,13 @@
     for (const m of (cam && cam.motion && cam.motion.masks) || []) {
       for (const p of m.polygons) svg.append(poly(p.map((pt) => [pt.x, pt.y]), "existing" + (m.enabled ? "" : " off")));
     }
+    for (const z of (cam && cam.zones) || []) {
+      const el = poly(z.polygon.map((pt) => [pt.x, pt.y]), "zone" + (z.enabled ? "" : " off"));
+      const title = document.createElementNS(NS, "title");
+      title.textContent = z.friendly_name || z.name;
+      el.append(title);
+      svg.append(el);
+    }
     shapes.forEach((s, i) => {
       if (!s.length) return;
       const last = i === shapes.length - 1;
@@ -125,7 +143,7 @@
 
   function output() {
     const done = shapes.filter((s) => s.length >= 3);
-    const name = nameInput.value.trim() || "mask_1";
+    const name = nameInput.value.trim() || (isZone() ? "zone_1" : "mask_1");
     const line = (s) => s.flat().join(",");
     status.className = "msg";
     if (shapes.some((s) => s.length > 0 && s.length < 3)) {
@@ -138,8 +156,12 @@
       : `          coordinates:\n${done.map((s) => `            - ${line(s)}`).join("\n")}`;
     // Only the camera's part: sloop.yml already has cameras: and the camera,
     // and YAML refuses the same key twice.
-    yaml.textContent = done.length ? `    motion:\n      mask:\n        ${name}:\n${coordsYaml}` : "";
     const cam = cams.find((c) => c.name === select.value);
+    if (isZone()) {
+      outputZone(done, name, cam);
+      return;
+    }
+    yaml.textContent = done.length ? `    motion:\n      mask:\n        ${name}:\n${coordsYaml}` : "";
     const hasMasks = cam && cam.motion && cam.motion.masks.length;
     $("where").textContent = !done.length ? "" :
       `In sloop.yml, find the camera ${select.value}: under cameras: and paste this below its other settings, ` +
@@ -149,6 +171,26 @@
         : `If the camera already has a motion: section, put the lines from mask: down inside it instead.`) +
       " Then restart Sloop.";
     $("copy").disabled = !done.length;
+  }
+
+  // outputZone writes a zone: one shape, at the camera's top level.
+  function outputZone(done, name, cam) {
+    const line = (s) => s.flat().join(",");
+    const valid = /^[a-z0-9][a-z0-9_-]*$/.test(name);
+    if (!valid) {
+      status.className = "msg error";
+      status.textContent = "Zone names may only use lowercase letters, digits, - and _.";
+    }
+    yaml.textContent = done.length && valid ? `    zones:\n      ${name}:\n        coordinates: ${line(done[0])}` : "";
+    const hasZones = cam && cam.zones && cam.zones.length;
+    $("where").textContent = !yaml.textContent ? "" :
+      `In sloop.yml, find the camera ${select.value}: under cameras: and paste this below its other settings, ` +
+      `keeping the spaces at the start of each line. Don't add cameras: or ${select.value}: again. ` +
+      (hasZones
+        ? `This camera already has a zones: section, so copy only the lines from ${name}: down and put them under it. `
+        : "") +
+      `To limit the zone to some objects, add a line like "objects: [person]" below the coordinates line. Then restart Sloop.`;
+    $("copy").disabled = !yaml.textContent;
   }
 
   function fromShapes() {
@@ -189,11 +231,22 @@
     fromShapes();
   });
   $("next").addEventListener("click", () => {
+    if (isZone()) return; // a zone is one shape
     if (shapes[shapes.length - 1].length >= 3) shapes.push([]);
     fromShapes();
   });
   $("clear").addEventListener("click", () => { shapes = [[]]; fromShapes(); });
   nameInput.addEventListener("input", output);
+  kind.addEventListener("change", () => {
+    const zone = isZone();
+    $("name-label").textContent = zone ? "Zone name" : "Mask name";
+    $("yours").textContent = zone ? "Your zone" : "Your mask";
+    if (/^(mask|zone)_1$/.test(nameInput.value)) nameInput.value = zone ? "zone_1" : "mask_1";
+    $("next").disabled = zone;
+    if (zone) shapes = [shapes[0]];
+    fromShapes();
+    warn();
+  });
   $("copy").addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText(yaml.textContent + "\n");
@@ -220,15 +273,20 @@
   for (const c of cams) select.add(new Option(c.name, c.name));
   const want = new URLSearchParams(location.search).get("camera");
   if (want && cams.some((c) => c.name === want)) select.value = want;
+  const warn = () => {
+    const cam = cams.find((c) => c.name === select.value);
+    if (isZone() && !cam.objects) {
+      error.textContent = "Object detection is off or not available for this camera, so zones have no effect.";
+    } else if (!isZone() && !cam.motion) {
+      error.textContent = "Motion detection is off for this camera (motion.enabled: false), so masks have no effect.";
+    } else {
+      error.textContent = "";
+    }
+    error.hidden = !error.textContent;
+  };
   const watch = () => {
     live.src = "/live/" + encodeURIComponent(select.value);
-    const cam = cams.find((c) => c.name === select.value);
-    if (!cam.motion) {
-      error.textContent = "Motion detection is off for this camera (motion.enabled: false), so masks have no effect.";
-      error.hidden = false;
-    } else {
-      error.hidden = true;
-    }
+    warn();
     draw();
     output();
   };

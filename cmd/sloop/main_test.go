@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/davidyusaku-13/sloop/internal/config"
 )
 
 func TestOpenURLs(t *testing.T) {
@@ -23,5 +25,21 @@ func TestOpenURLs(t *testing.T) {
 				t.Errorf("%s: expected IPv4 URLs only, got %s", listen, u)
 			}
 		}
+	}
+}
+
+func TestDetectZones(t *testing.T) {
+	off := false
+	cc := &config.Camera{Detect: config.Detect{FPS: 5}, Zones: map[string]*config.Zone{
+		"path":    {Coordinates: config.ZonePolygon{{X: 0, Y: 0}, {X: 1, Y: 0}, {X: 1, Y: 1}}, Inertia: 3, LoiteringTime: 4, Objects: config.Labels{"person"}},
+		"doorway": {Coordinates: config.ZonePolygon{{X: 0, Y: 0}, {X: 1, Y: 0}, {X: 0, Y: 1}}, Inertia: 3},
+		"garden":  {Coordinates: config.ZonePolygon{{X: 0, Y: 0}, {X: 1, Y: 0}, {X: 0, Y: 1}}, Inertia: 3, Enabled: &off},
+	}}
+	zones := detectZones(cc)
+	if len(zones) != 2 || zones[0].Name != "doorway" || zones[1].Name != "path" {
+		t.Fatalf("zones = %+v, want doorway and path, without the disabled garden", zones)
+	}
+	if p := zones[1]; p.LoiterFrames != 20 || p.Inertia != 3 || len(p.Polygon) != 3 || p.Polygon[1].X != 1 || p.Objects[0] != "person" {
+		t.Errorf("path = %+v, want 4 s of loitering as 20 frames at 5 fps", p)
 	}
 }

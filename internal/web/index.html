@@ -16,7 +16,7 @@
       <a href="/">Cameras</a>
       <a href="/users" id="nav-users" hidden>Users</a>
       <a href="/account">Account</a>
-      <a href="/masks">Masks</a>
+      <a href="/masks">Masks and zones</a>
       <a href="/latency">Delay test</a>
       <span class="who" id="who"></span>
       <form method="post" action="/logout"><button type="submit">Log out</button></form>
@@ -93,6 +93,9 @@ async function loadEvents(name, list) {
       Object.assign(document.createElement("strong"), { textContent: `${labelName(o.label)}, ${Math.round(o.score * 100)}%` }),
       Object.assign(document.createElement("span"), { textContent: `${when}, for ${formatSeconds((new Date(o.end) - start) / 1000)}` }),
     );
+    if (o.zones && o.zones.length) {
+      text.append(Object.assign(document.createElement("span"), { textContent: "Entered " + o.zones.map((z) => zoneName(name, z)).join(", ") }));
+    }
     if (o.recording) {
       text.append(Object.assign(document.createElement("a"), {
         href: `/recordings/${cam}/${o.recording.file}#t=${Math.max(0, Math.floor(o.recording.offset - 2))}`,
@@ -110,6 +113,13 @@ async function loadEvents(name, list) {
 function labelName(label) {
   const words = label.replace(/_/g, " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+// zoneName is a zone's friendly_name from sloop.yml, or its name in words.
+function zoneName(camName, zone) {
+  const cam = cams.get(camName);
+  const z = cam && (cam.zones || []).find((z) => z.name === zone);
+  return (z && z.friendly_name) || labelName(zone);
 }
 
 function emptyItem(text) {
@@ -224,15 +234,18 @@ function showStatus(name) {
   badge.hidden = !moving;
   badge.title = moving && cam.motion.since ? "Since " + new Date(cam.motion.since).toLocaleTimeString() : "";
 
-  // One badge per label, with a count when several are in view.
-  const byLabel = new Map();
+  // One badge per label and zone, with a count when several are in view:
+  // "Person ×2", "Person in Front door".
+  const groups = new Map();
   for (const o of (cam.objects && cam.objects.seen) || []) {
-    if (!byLabel.has(o.label)) byLabel.set(o.label, []);
-    byLabel.get(o.label).push(o);
+    const zones = (o.zones || []).map((z) => zoneName(name, z)).join(", ");
+    const key = labelName(o.label) + (zones ? ` in ${zones}` : "");
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(o);
   }
-  card.querySelector(".labels").replaceChildren(...[...byLabel].map(([label, objs]) => Object.assign(document.createElement("span"), {
+  card.querySelector(".labels").replaceChildren(...[...groups].map(([key, objs]) => Object.assign(document.createElement("span"), {
     className: "object-badge",
-    textContent: labelName(label) + (objs.length > 1 ? ` ×${objs.length}` : ""),
+    textContent: key + (objs.length > 1 ? ` ×${objs.length}` : ""),
     title: objs.map((o) => `Score ${Math.round(o.score * 100)}%, since ${new Date(o.since).toLocaleTimeString()}`).join("\n"),
   })));
 }
@@ -300,7 +313,12 @@ function handle(msg) {
     case "object.start":
       if (cam && cam.objects) {
         const o = msg.data.object;
-        cam.objects.seen = [...cam.objects.seen.filter((s) => s.id !== msg.data.id), { id: msg.data.id, label: o.label, score: o.score, since: msg.time }];
+        cam.objects.seen = [...cam.objects.seen.filter((s) => s.id !== msg.data.id), { id: msg.data.id, label: o.label, score: o.score, since: msg.time, zones: [] }];
+      }
+      break;
+    case "object.update":
+      if (cam && cam.objects) {
+        cam.objects.seen = cam.objects.seen.map((s) => s.id === msg.data.id ? { ...s, zones: msg.data.current_zones } : s);
       }
       break;
     case "object.end":

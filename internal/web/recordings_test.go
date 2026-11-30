@@ -129,6 +129,8 @@ func TestMasksPageAndStatus(t *testing.T) {
 	cfg := &config.Camera{Name: "phone", URL: "rtsp://x", Motion: config.Motion{
 		FPS: 5, Threshold: 30, ContourArea: 10, FrameHeight: 100, FrameAlpha: 0.01, LightningThreshold: 0.8, OffDelay: 30,
 		Mask: map[string]*config.MotionMask{"monitor": {Enabled: &on, Coordinates: config.Polygons{{{X: 0.5, Y: 0.25}, {X: 0.7, Y: 0.25}, {X: 0.7, Y: 0.5}}}}},
+	}, Zones: map[string]*config.Zone{
+		"doorway": {FriendlyName: "Front door", Coordinates: config.ZonePolygon{{X: 0, Y: 0.5}, {X: 0.5, Y: 0.5}, {X: 0.5, Y: 1}}, Objects: config.Labels{"person"}},
 	}}
 	cam := camera.New(cfg, t.TempDir(), quiet, bus)
 	srv, _, _ := newTestServerWithCatalog(t, bus, cam, t.TempDir())
@@ -145,6 +147,13 @@ func TestMasksPageAndStatus(t *testing.T) {
 	}
 	defer res.Body.Close()
 	var cams []struct {
+		Zones []struct {
+			Name         string
+			FriendlyName string `json:"friendly_name"`
+			Enabled      bool
+			Polygon      []struct{ X, Y float64 }
+			Objects      []string
+		}
 		Motion struct {
 			Masks []struct {
 				Name     string
@@ -159,6 +168,10 @@ func TestMasksPageAndStatus(t *testing.T) {
 	m := cams[0].Motion.Masks
 	if len(m) != 1 || m[0].Name != "monitor" || !m[0].Enabled || len(m[0].Polygons[0]) != 3 || m[0].Polygons[0][1].X != 0.7 {
 		t.Fatalf("masks = %+v", m)
+	}
+	z := cams[0].Zones
+	if len(z) != 1 || z[0].Name != "doorway" || z[0].FriendlyName != "Front door" || !z[0].Enabled || len(z[0].Polygon) != 3 || z[0].Objects[0] != "person" {
+		t.Fatalf("zones = %+v", z)
 	}
 }
 

@@ -126,6 +126,24 @@ for one label, add filters (areas are shares of the frame, so 0.01 is 1%):
         car: {min_score: 0.7, max_area: 0.5}
 ```
 
+### Zones
+
+A zone is an area of the picture, like a doorway or a driveway, in
+Frigate's format. An object is in a zone when the bottom center of its box,
+where a person's feet are, is inside it for `inertia` checked frames in a
+row (3 by default). The camera card then shows "Person in Front door", and
+the event lists the zones the object entered. Draw zones on the **Masks
+and zones** page, which writes the lines for `sloop.yml`:
+
+```yaml
+    zones:
+      front_door:
+        friendly_name: Front door
+        coordinates: 0.1,0.5,0.4,0.5,0.4,1,0.1,1
+        objects: [person]   # optional; empty means every label in detect.objects
+        loitering_time: 0   # seconds it must stay before it counts
+```
+
 Release packages include ONNX Runtime. In a source checkout, `start.ps1`
 offers to download it (184 MB, once), or run `sloop fetch`. The model (4 MB)
 downloads on first use. Without them Sloop runs as before, without object

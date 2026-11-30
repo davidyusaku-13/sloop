@@ -27,10 +27,12 @@ const (
 	MotionStart = "motion.start"
 	MotionEnd   = "motion.end"
 
-	// ObjectStart and ObjectEnd bracket a period a label (person, car, ...)
-	// was in view. ObjectEnd carries the period and its best detection.
-	ObjectStart = "object.start"
-	ObjectEnd   = "object.end"
+	// ObjectStart and ObjectEnd bracket the time a tracked object (a person,
+	// a car, ...) was in view. ObjectEnd carries its best detection.
+	// ObjectUpdate comes between them when the zones it's in change.
+	ObjectStart  = "object.start"
+	ObjectUpdate = "object.update"
+	ObjectEnd    = "object.end"
 
 	Login       = "auth.login"
 	LoginFailed = "auth.login_failed"

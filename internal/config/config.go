@@ -123,6 +123,72 @@ type Camera struct {
 	Live   Live   `yaml:"live"`
 	Motion Motion `yaml:"motion"`
 	Detect Detect `yaml:"detect"`
+	// Zones are areas tracked objects can enter, by name, in Frigate's
+	// format.
+	Zones map[string]*Zone `yaml:"zones"`
+}
+
+// Zone is an area of the frame. An object is in it when the bottom center
+// of its box, where a person's feet are, is inside the polygon.
+type Zone struct {
+	FriendlyName string `yaml:"friendly_name"`
+	Enabled      *bool  `yaml:"enabled"`
+	// Coordinates is one polygon, as "x1,y1,x2,y2,..." or, like Frigate, a
+	// list of "x,y" points, each value a share of the frame (0 to 1).
+	Coordinates ZonePolygon `yaml:"coordinates"`
+	// Objects limits the zone to these labels; empty means all of
+	// detect.objects. YAML may give one label or a list.
+	Objects Labels `yaml:"objects"`
+	// Inertia is how many frames an object must be in the zone before it
+	// counts as entered.
+	Inertia int `yaml:"inertia"`
+	// LoiteringTime is how many seconds an object must stay in the zone
+	// before it counts as entered; 0 counts it right away.
+	LoiteringTime int `yaml:"loitering_time"`
+}
+
+func (z Zone) IsEnabled() bool { return z.Enabled == nil || *z.Enabled }
+
+// ZonePolygon is a zone's polygon.
+type ZonePolygon []Point
+
+func (p *ZonePolygon) UnmarshalYAML(n *yaml.Node) error {
+	var s string
+	if n.Kind == yaml.SequenceNode {
+		var points []string
+		if err := n.Decode(&points); err != nil {
+			return err
+		}
+		s = strings.Join(points, ",")
+	} else if err := n.Decode(&s); err != nil {
+		return err
+	}
+	poly, err := ParsePolygon(s)
+	if err != nil {
+		return fmt.Errorf("line %d: %w", n.Line, err)
+	}
+	*p = poly
+	return nil
+}
+
+// Labels is a list of labels, read from one string or a list.
+type Labels []string
+
+func (l *Labels) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.SequenceNode {
+		return n.Decode((*[]string)(l))
+	}
+	var one string
+	if err := n.Decode(&one); err != nil {
+		return err
+	}
+	*l = nil
+	for _, s := range strings.Split(one, ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			*l = append(*l, s)
+		}
+	}
+	return nil
 }
 
 // Detect configures object detection for a camera. It runs on the live
@@ -382,6 +448,11 @@ func (c *Config) applyDefaults() {
 		if d.OffDelay == 0 {
 			d.OffDelay = 10
 		}
+		for _, z := range cam.Zones {
+			if z != nil && z.Inertia == 0 {
+				z.Inertia = 3 // Frigate's default
+			}
+		}
 	}
 }
 
@@ -486,6 +557,29 @@ func (c *Config) validate() error {
 					errs = append(errs, fmt.Errorf("%s: min_area and max_area are shares of the frame, between 0 and 1 (0.01 is 1%%)", at))
 				case f.MaxArea > 0 && f.MinArea >= f.MaxArea:
 					errs = append(errs, fmt.Errorf("%s: min_area must be smaller than max_area", at))
+				}
+			}
+		}
+		for _, name := range sortedKeys(cam.Zones) {
+			z, at := cam.Zones[name], fmt.Sprintf("camera %q: zones.%s", cam.Name, name)
+			switch {
+			case !cameraName.MatchString(name):
+				errs = append(errs, fmt.Errorf("%s: zone names must be lowercase letters, digits, - or _", at))
+			case z == nil || len(z.Coordinates) == 0:
+				errs = append(errs, fmt.Errorf("%s needs coordinates", at))
+			case !cam.Detect.IsEnabled() || !cam.Motion.IsEnabled():
+				errs = append(errs, fmt.Errorf("%s: zones need object detection, which is off for this camera", at))
+			case z.Inertia < 1:
+				errs = append(errs, fmt.Errorf("%s.inertia must be at least 1 frame", at))
+			case z.LoiteringTime < 0:
+				errs = append(errs, fmt.Errorf("%s.loitering_time must be 0 or more seconds", at))
+			}
+			if z == nil {
+				continue
+			}
+			for _, label := range z.Objects {
+				if !slices.Contains(cam.Detect.Objects, label) {
+					errs = append(errs, fmt.Errorf("%s.objects: %s isn't in detect.objects, so it's never detected", at, label))
 				}
 			}
 		}

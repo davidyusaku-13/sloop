@@ -27,6 +27,7 @@ type tracked struct {
 	best      Object    // detection in bestFrame
 	bestFrame []byte
 	bestAt    time.Time
+	zones     zoneState
 }
 
 func (t *tracked) center() (float64, float64) { return t.box.X + t.box.W/2, t.box.Y + t.box.H/2 }
