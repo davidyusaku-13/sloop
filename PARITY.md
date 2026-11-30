@@ -2,7 +2,8 @@
 
 What Frigate has, what Sloop has built, and what's missing. Each area links
 to the Frigate code in [FUNCTIONS.md](FUNCTIONS.md), with its function count,
-so you can find what to read before porting it.
+so you can find what to read before porting it. The interface is compared
+page by page in [UI.md](UI.md).
 
 Legend:
 
@@ -18,8 +19,10 @@ or docs. Rows marked "Sloop idea" aren't in Frigate.
 ## Summary
 
 Sloop covers the base layer: pull a camera stream, record it, show it, and
-keep it running. It has nothing yet from Frigate's core idea, which is
-spotting motion cheaply and running AI detection only where it happens.
+keep it running. On top of that it has Frigate's core idea in part: cheap
+motion detection, AI object detection while there's motion, tracking, and
+zones. Still missing are detection regions, review items, and most of the
+UI ([UI.md](UI.md)).
 
 | Area | Sloop | Plan |
 |---|---|---|
@@ -164,17 +167,25 @@ Frigate: go2rtc, `web/src` live components in [web/src](FUNCTIONS.md#websrc)
 
 ## Web UI
 
-Frigate: [web/src](FUNCTIONS.md#websrc) (1,077 functions, React)
+Frigate: [web/src](FUNCTIONS.md#websrc) (1,077 functions, React). Every
+page and its parts are compared in [UI.md](UI.md); this table is the
+summary.
 
 | Feature | Frigate | Sloop | Plan |
 |---|---|---|---|
-| Live camera grid with status | ✅ | ✅ | |
+| App shell: icon rail, phone tab bar, status bar, command menu | ✅ | 🟡 (text links in a header; disk space in the header) | Redesign ([UI.md](UI.md#app-shell)) 📴 |
+| Live camera grid with status | ✅ (groups, editable layout, tile menu) | 🟡 (one card per camera, motion outline, object badges) | Later |
+| Single camera view with runtime toggles | ✅ | ❌ (clicking a card does nothing) | Later |
 | Recordings list and playback | ✅ (timeline scrubbing) | 🟡 (a list grouped by day) | Next (timeline) |
-| Review and Explore pages | ✅ | ❌ | Next |
-| Settings and config editor | ✅ (`config_save`, `config_raw`) | ❌ | Later 📴 |
+| Review page | ✅ | ❌ | Next |
+| Explore page (tracked objects) | ✅ | 🟡 (Events list on each camera card) | Next |
+| Exports page | ✅ | ❌ | Later |
+| Settings and config editor | ✅ (`config_save`, `config_raw`) | ❌ (Masks and zones page writes YAML to paste) | Later 📴 |
 | Add Camera wizard | ✅ | ❌ (`sloop discover` instead) | Later |
 | System metrics and logs pages | ✅ (`Logs`) | ❌ | Later 📴 |
-| Light and dark themes, phone layout | ✅ | ✅ | |
+| Phone layout | ✅ | ✅ | |
+| Dark mode | ✅ (toggle, or follow the system) | 🟡 (follows the system only) | Later 📴 |
+| Color themes | ✅ (six) | ❌ | Later 📴 |
 | Install as an app (PWA) | ✅ | ❌ | Later 📴 |
 | Translations | ✅ (`load_i18n`) | ❌ | Skip for now (needs no camera if picked up) |
 
@@ -292,6 +303,8 @@ real or fake.
 | Limit a viewer to some cameras | Login and TLS | Frigate |
 | See and end your sessions | Login and TLS | Sloop idea |
 | Reverse proxy auth | Login and TLS | Frigate |
+| App shell redesign ([UI.md](UI.md)) | Web UI | Frigate |
+| Dark mode toggle and color themes | Web UI | Frigate |
 | Settings and config editor | Web UI | Frigate |
 | Logs page | Web UI | Frigate |
 | Install as an app (PWA) | Web UI | Frigate |
@@ -314,7 +327,8 @@ real or fake.
    ~~Then: keep only segments with motion.~~ Done (`continuous_days`).
 2. ~~**Storage safety:** delete the oldest recordings when the disk is nearly
    full, and retain per camera.~~ Done.
-3. **Object detection on CPU:** ONNX model, run only where motion is.
+3. ~~**Object detection on CPU:** ONNX model~~, done (YOLOX-Nano). Left:
+   run it only on the regions with motion.
 4. ~~**Tracking and events:** follow objects, and save events with snapshots.~~
    Done.
 5. **Review UI:** alerts and detections, timeline playback.
