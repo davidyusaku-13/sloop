@@ -17,3 +17,6 @@
 # Object detection: ONNX Runtime ("sloop fetch") and downloaded models
 /lib/
 /models/
+
+# Screenshots of Frigate's UI, made by _legacy/web/e2e/tour (see UI.md)
+/docs/frigate-ui/
