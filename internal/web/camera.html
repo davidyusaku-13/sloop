@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Camera - Sloop</title>
+<link rel="stylesheet" href="/style.css">
+<script>window.sloopLiveStorage = true;</script>
+<script src="/nav.js"></script>
+<script src="/cams.js"></script>
+</head>
+<body>
+<main class="camera-page">
+  <div class="camera-head">
+    <a class="icon-button back" href="/" aria-label="Back to Live" title="Back to Live"></a>
+    <h1 id="name"></h1>
+    <span class="motion" hidden>Motion</span>
+    <span class="labels"></span>
+    <span class="spacer"></span>
+    <span class="status" aria-live="polite"></span>
+    <button type="button" class="icon-button fullscreen" aria-label="Fullscreen" title="Fullscreen"></button>
+  </div>
+  <div class="camera-body">
+    <div class="stage"><img id="live" alt=""></div>
+    <section class="panel" aria-label="History">
+      <div class="panel-tabs" role="tablist">
+        <button type="button" role="tab" id="tab-events" aria-controls="events" data-tab="events">Events</button>
+        <button type="button" role="tab" id="tab-recordings" aria-controls="recordings" data-tab="recordings">Recordings</button>
+        <span class="usage"></span>
+      </div>
+      <div class="panel-body">
+        <ul id="events" class="events-list" role="tabpanel" aria-labelledby="tab-events"></ul>
+        <ul id="recordings" role="tabpanel" aria-labelledby="tab-recordings"></ul>
+      </div>
+    </section>
+  </div>
+</main>
+<script>
+const { cams } = Sloop;
+const name = decodeURIComponent(location.pathname.slice("/camera/".length));
+const cam = encodeURIComponent(name);
+document.title = `${name} - Sloop`;
+document.getElementById("name").textContent = name;
+document.querySelector(".back").innerHTML = sloopIcon("arrow-left");
+const live = document.getElementById("live");
+live.src = `/live/${cam}`;
+live.alt = `Live view of ${name}`;
+
+const stage = document.querySelector(".stage");
+const fs = document.querySelector(".fullscreen");
+fs.innerHTML = sloopIcon("maximize");
+fs.hidden = !document.fullscreenEnabled;
+fs.addEventListener("click", () => document.fullscreenElement ? document.exitFullscreen() : stage.requestFullscreen());
+
+// The open tab is in the URL (#recordings), so a link or the back button
+// keeps it.
+const lists = { events: document.getElementById("events"), recordings: document.getElementById("recordings") };
+let hasEvents = true;
+
+function currentTab() {
+  return location.hash === "#recordings" || !hasEvents ? "recordings" : "events";
+}
+
+function showTab() {
+  const tab = currentTab();
+  for (const b of document.querySelectorAll("[data-tab]")) b.setAttribute("aria-selected", String(b.dataset.tab === tab));
+  for (const [k, list] of Object.entries(lists)) list.hidden = k !== tab;
+  reload(tab);
+}
+
+function reload(tab = currentTab()) {
+  if (tab === "events") Sloop.loadEvents(name, lists.events);
+  else Sloop.loadRecordings(name, lists.recordings);
+}
+
+for (const b of document.querySelectorAll("[data-tab]")) {
+  b.addEventListener("click", () => {
+    history.replaceState(null, "", b.dataset.tab === "events" ? location.pathname : "#recordings");
+    showTab();
+  });
+}
+window.addEventListener("hashchange", showTab);
+
+function showStatus() {
+  const c = cams.get(name);
+  if (!c) return;
+  const st = Sloop.status(c);
+  Object.assign(document.querySelector(".status"), { className: st.cls, textContent: st.text, title: st.title });
+  const moving = Boolean(c.motion && c.motion.active);
+  const badge = document.querySelector(".motion");
+  badge.hidden = !moving;
+  badge.title = moving && c.motion.since ? "Since " + new Date(c.motion.since).toLocaleTimeString() : "";
+  document.querySelector(".labels").replaceChildren(...Sloop.badges(name));
+}
+
+const _storage = window.sloopStorage;
+window.sloopStorage = (st) => {
+  _storage(st);
+  const u = st.cameras && st.cameras[name];
+  document.querySelector(".usage").textContent = u ? `Recordings use ${sloopFormatBytes(u.bytes)}` : "";
+};
+
+let started = false;
+Sloop.connect((msg) => {
+  if (msg.type === "snapshot") {
+    const c = cams.get(name);
+    if (!c) {
+      document.querySelector(".camera-page").replaceChildren(Sloop.el("p", { className: "empty" },
+        `There's no camera called "${name}" in sloop.yml. `, Sloop.el("a", { href: "/", textContent: "Back to Live" })));
+      return;
+    }
+    hasEvents = Boolean(c.objects);
+    document.getElementById("tab-events").hidden = !hasEvents;
+    if (!started) { started = true; showTab(); }
+  } else if (msg.camera === name) {
+    if (["object.end", "recording.added", "storage.deleted", "motion.end"].includes(msg.type)) reload();
+  }
+  showStatus();
+}, () => {
+  Object.assign(document.querySelector(".status"), { className: "status offline", textContent: "Sloop is not responding" });
+});
+
+setInterval(() => { const c = cams.get(name); if (c && !c.online && c.retryAt) showStatus(); }, 1000);
+</script>
+</body>
+</html>

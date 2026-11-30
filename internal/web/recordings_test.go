@@ -211,3 +211,22 @@ func TestObjectsAndSnapshots(t *testing.T) {
 		}
 	}
 }
+
+func TestShellPages(t *testing.T) {
+	srv, _ := newTestServer(t)
+	for path, want := range map[string]string{
+		"/":             "/cams.js",
+		"/camera/phone": "/cams.js",
+		"/events":       "<h1>Events</h1>",
+		"/cams.js":      "window.Sloop",
+		"/nav.js":       "buildShell",
+	} {
+		code, body := get(t, srv.URL+path)
+		if code != http.StatusOK || !strings.Contains(string(body), want) {
+			t.Errorf("GET %s = %d, want it to contain %q", path, code, want)
+		}
+	}
+	if code, _ := get(t, srv.URL+"/camera/nope"); code != http.StatusNotFound {
+		t.Errorf("GET /camera/nope = %d, want 404", code)
+	}
+}

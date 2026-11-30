@@ -39,6 +39,15 @@ var latencyHTML []byte
 //go:embed masks.html
 var masksHTML []byte
 
+//go:embed camera.html
+var cameraHTML []byte
+
+//go:embed events.html
+var eventsHTML []byte
+
+//go:embed cams.js
+var camsJS []byte
+
 //go:embed style.css
 var styleCSS []byte
 
@@ -72,8 +81,11 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /users", auth.RequireAdmin(page(usersHTML)))
 	mux.HandleFunc("GET /latency", page(latencyHTML))
 	mux.HandleFunc("GET /masks", page(masksHTML))
+	mux.HandleFunc("GET /events", page(eventsHTML))
+	mux.HandleFunc("GET /camera/{name}", s.cameraPage)
 	mux.HandleFunc("GET /style.css", asset("text/css; charset=utf-8", styleCSS))
 	mux.HandleFunc("GET /nav.js", asset("text/javascript; charset=utf-8", navJS))
+	mux.HandleFunc("GET /cams.js", asset("text/javascript; charset=utf-8", camsJS))
 	mux.HandleFunc("GET /api/cameras", s.listCameras)
 	mux.HandleFunc("GET /api/cameras/{name}/recordings", s.listRecordings)
 	mux.HandleFunc("GET /api/cameras/{name}/recordings/days", s.recordingDays)
@@ -100,6 +112,14 @@ func (s *Server) camera(w http.ResponseWriter, r *http.Request) (*camera.Camera,
 func (s *Server) index(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Write(indexHTML)
+}
+
+// cameraPage shows one camera: its live view, events and recordings.
+func (s *Server) cameraPage(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.camera(w, r); !ok {
+		return
+	}
+	page(cameraHTML)(w, r)
 }
 
 type cameraStatus struct {

@@ -41,13 +41,13 @@ blue popovers come from a demo tool, Supademo, not from Frigate):
 
 | Part | Frigate | Sloop | Notes |
 |---|---|---|---|
-| Main navigation | Icon rail on the left: Live (with camera groups under it), Review, Explore, Export, Classification. Bottom: Settings menu (gear) and Account menu | 🟡 text links in a top header: Cameras, Users, Account, Masks and zones, Delay test | The rail has icons only, no words |
-| Phone navigation | Bottom tab bar: Live, Review, Explore, Export, Settings, and a warning icon for system notices ([mobile](docs/frigate-ui/mobile/live-grid-stills.jpg)) | 🟡 the same header wraps onto more lines | |
-| Status bar | Bottom bar on every page: CPU and GPU use, detector speed warnings ("Cpu is slow (75.5 ms)"), "3 system notices" | 🟡 disk space in the header; a red banner when the disk is nearly full | |
-| Gear menu | Settings, System metrics, System logs, Configuration editor, Appearance (dark/light/system, color theme), Languages, Documentation, Restart | ❌ | Six color themes: default, blue, green, red, nord, high contrast |
-| Account menu | Signed-in user and role, Set password, Log out | ✅ Account page and Log out in the header | |
+| Main navigation | Icon rail on the left: Live (with camera groups under it), Review, Explore, Export, Classification. Bottom: Settings menu (gear) and Account menu | ✅ sidebar with icons and words: Live, Events, Masks and zones; at the bottom disk space, Settings (Users, Delay test), theme, account, Log out | Frigate's rail has icons only; Review joins once it exists |
+| Phone navigation | Bottom tab bar: Live, Review, Explore, Export, Settings, and a warning icon for system notices ([mobile](docs/frigate-ui/mobile/live-grid-stills.jpg)) | ✅ bottom tab bar: Live, Events, Zones, More (a sheet with the sidebar's bottom part) | |
+| Status bar | Bottom bar on every page: CPU and GPU use, detector speed warnings ("Cpu is slow (75.5 ms)"), "3 system notices" | 🟡 disk space with a bar in the sidebar; a red banner on every page when the disk is nearly full | |
+| Gear menu | Settings, System metrics, System logs, Configuration editor, Appearance (dark/light/system, color theme), Languages, Documentation, Restart | 🟡 a Settings group in the sidebar: Users, Delay test, and System/Light/Dark | Six color themes: default, blue, green, red, nord, high contrast |
+| Account menu | Signed-in user and role, Set password, Log out | ✅ user and role in the sidebar (opens the Account page), Log out | |
 | Command menu | Ctrl+K or `/`: search pages, cameras, settings and actions ([shot](docs/frigate-ui/desktop/command-menu.jpg)) | ❌ | |
-| Dark mode | Toggle in the gear menu, or follow the system | 🟡 follows the system only | |
+| Dark mode | Toggle in the gear menu, or follow the system | ✅ System, Light or Dark, saved in the browser | |
 | Translations | Many languages | ❌ | `PARITY.md`: skip for now |
 | Login page | Separate `login.html` | ✅ `/login` | |
 | Access denied page | `/unauthorized` for roles without access | 🟡 viewers get 403 on admin pages | |
@@ -56,14 +56,14 @@ blue popovers come from a demo tool, Supademo, not from Frigate):
 
 | Part | Frigate | Sloop | Notes |
 |---|---|---|---|
-| Camera grid | Tiles with live video; a tile gets a red outline while it tracks an object | 🟡 one card per camera with MJPEG; an outline during motion; Motion and object badges | [desktop](docs/frigate-ui/desktop/live-grid-stills.jpg), [phone](docs/frigate-ui/mobile/live-grid-stills.jpg) |
+| Camera grid | Tiles with live video; a tile gets a red outline while it tracks an object | 🟡 one tile per camera with MJPEG; a blue outline during motion, green while it tracks an object; Motion and object badges | [desktop](docs/frigate-ui/desktop/live-grid-stills.jpg), [phone](docs/frigate-ui/mobile/live-grid-stills.jpg) |
 | Recent alerts strip | A row of the latest alerts above the grid, as short looping videos or stills | ❌ | Setting "Play Alert Videos" |
 | Still images instead of video | "Automatic Live View" off: tiles show a still that updates once a minute, and switch to live video only on activity | ❌ | Saves bandwidth with many cameras |
 | Camera groups | Named groups (icons under Live in the rail), each with its own grid layout | ❌ | Edit with the pencil icon |
 | Grid layout editing | Drag and resize tiles, saved per group in the browser | ❌ | |
 | Tile menu (right-click) | Camera name, Turn camera off, Mute/Unmute all, Show stream stats, Debug view ([shot](docs/frigate-ui/desktop/live-grid-context-menu.jpg)) | ❌ | |
 | Fullscreen | Button at the bottom right | ❌ | |
-| Single camera view | Opens at `/#camera`: Back, History, and at the top right Fullscreen, Camera on/off, Detect on/off, Recording on/off, Snapshots on/off, Audio detection, Transcription, Autotracking, Manual recording, Take snapshot, Camera settings ([shot](docs/frigate-ui/desktop/live-camera.jpg)) | ❌ clicking a card does nothing | Toggles act at runtime, without editing the config |
+| Single camera view | Opens at `/#camera`: Back, History, and at the top right Fullscreen, Camera on/off, Detect on/off, Recording on/off, Snapshots on/off, Audio detection, Transcription, Autotracking, Manual recording, Take snapshot, Camera settings ([shot](docs/frigate-ui/desktop/live-camera.jpg)) | 🟡 `/camera/{name}`: back, live view, badges, status, fullscreen, and Events and Recordings tabs (`#recordings`); no runtime toggles | Toggles act at runtime, without editing the config |
 | Stream settings per camera | Pick the stream, audio, low bandwidth mode | ❌ | |
 | Debug view | Live frame with boxes, zones, masks, motion boxes and regions drawn on it | ❌ | Old UI: [camera-ui.png](_legacy/docs/static/img/camera-ui.png) |
 | Birdseye | All cameras composed into one stream | ❌ | `PARITY.md`: skip for now |
@@ -78,7 +78,7 @@ blue popovers come from a demo tool, Supademo, not from Frigate):
 | Part | Frigate | Sloop | Notes |
 |---|---|---|---|
 | Alerts / Detections / Motion tabs | Toggle at the top left with counts ("Alerts · 2", "Detections · 8") | ❌ | Needs Review (next on the plan) |
-| Review cards | Grid of thumbnails: label icons top left, "10m ago" and the time at the bottom; a looping preview plays on hover | 🟡 the Events list on each camera card: snapshot with box, label, score, time, length | Sloop's are per tracked object; Frigate's group objects into review items |
+| Review cards | Grid of thumbnails: label icons top left, "10m ago" and the time at the bottom; a looping preview plays on hover | 🟡 the Events page and each camera's Events tab: snapshot with box, label, score, time, length | Sloop's are per tracked object; Frigate's group objects into review items |
 | Mark as reviewed | Per item, and "Mark these items as reviewed" below the list; "Show Reviewed" toggle | ❌ | |
 | Filters | All Cameras (with groups), Last 24 Hours / calendar, Filter (labels, zones, sub labels) | ❌ | [calendar](docs/frigate-ui/desktop/review-calendar.jpg), [cameras](docs/frigate-ui/desktop/review-cameras-filter.jpg) |
 | Calendar | Month view with a dot on days that have items | 🟡 recordings grouped by day in a list | |
@@ -95,8 +95,8 @@ blue popovers come from a demo tool, Supademo, not from Frigate):
 | Part | Frigate | Sloop | Notes |
 |---|---|---|---|
 | Overview | One row per label (Person, Car, Dog) of recent tracked objects, with a link to see all | ❌ | |
-| Search grid | All tracked objects matching filters ([shot](docs/frigate-ui/desktop/explore-person.jpg)) | 🟡 the last 50 per camera, in the Events list | API: `/api/cameras/{name}/objects` |
-| Filters | Cameras, Labels, Dates, More Filters: time of day, zones, sub labels, score, speed, has snapshot, has clip ([shot](docs/frigate-ui/desktop/explore-more-filters.jpg)) | ❌ | |
+| Search grid | All tracked objects matching filters ([shot](docs/frigate-ui/desktop/explore-person.jpg)) | 🟡 `/events`: a grid of the last 200 per camera, newest first | API: `/api/cameras/{name}/objects` |
+| Filters | Cameras, Labels, Dates, More Filters: time of day, zones, sub labels, score, speed, has snapshot, has clip ([shot](docs/frigate-ui/desktop/explore-more-filters.jpg)) | 🟡 camera and object, kept in the URL (`?camera=&label=`) | |
 | Object details | Dialog with the snapshot, previous/next arrows, Snapshot and Tracking Details tabs: label (editable), top score, snapshot score, camera, time, description ([shot](docs/frigate-ui/desktop/explore-detail.jpg)) | 🟡 the snapshot opens full size in a new tab | |
 | Tracking details | The object's path over the frame, and a timeline of what happened (entered zone, stationary, ...) | ❌ | Sloop saves the entered zones, not a timeline |
 | Object actions | Download snapshot or clip, find similar, submit to Frigate+, delete | ❌ | |

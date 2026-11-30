@@ -139,7 +139,7 @@ Frigate: [frigate/review](FUNCTIONS.md#frigatereview) (23),
 | Feature | Frigate | Sloop | Plan |
 |---|---|---|---|
 | Review items: alerts vs detections | ✅ | ❌ | Next |
-| Tracked objects (events) with start, end, label | ✅ | ✅ (`/api/cameras/{name}/objects`, Events list on each camera card, link to the moment in the recording) | |
+| Tracked objects (events) with start, end, label | ✅ | ✅ (`/api/cameras/{name}/objects`, the Events page and each camera's Events tab, link to the moment in the recording) | |
 | Per-object timeline | ✅ | ❌ | Later |
 | Mark reviewed | ✅ | ❌ | Later |
 
@@ -173,18 +173,18 @@ summary.
 
 | Feature | Frigate | Sloop | Plan |
 |---|---|---|---|
-| App shell: icon rail, phone tab bar, status bar, command menu | ✅ | 🟡 (text links in a header; disk space in the header) | Redesign ([UI.md](UI.md#app-shell)) 📴 |
-| Live camera grid with status | ✅ (groups, editable layout, tile menu) | 🟡 (one card per camera, motion outline, object badges) | Later |
-| Single camera view with runtime toggles | ✅ | ❌ (clicking a card does nothing) | Later |
+| App shell: icon rail, phone tab bar, status bar, command menu | ✅ | 🟡 (sidebar and phone tab bar, disk space in the sidebar; no command menu) | Later 📴 |
+| Live camera grid with status | ✅ (groups, editable layout, tile menu) | 🟡 (one tile per camera, motion and object outlines, object badges) | Later |
+| Single camera view with runtime toggles | ✅ | 🟡 (`/camera/{name}`: live view, fullscreen, Events and Recordings tabs; no toggles) | Later |
 | Recordings list and playback | ✅ (timeline scrubbing) | 🟡 (a list grouped by day) | Next (timeline) |
 | Review page | ✅ | ❌ | Next |
-| Explore page (tracked objects) | ✅ | 🟡 (Events list on each camera card) | Next |
+| Explore page (tracked objects) | ✅ | 🟡 (Events page: every camera's events, filtered by camera and object) | Later (more filters) |
 | Exports page | ✅ | ❌ | Later |
 | Settings and config editor | ✅ (`config_save`, `config_raw`) | ❌ (Masks and zones page writes YAML to paste) | Later 📴 |
 | Add Camera wizard | ✅ | ❌ (`sloop discover` instead) | Later |
 | System metrics and logs pages | ✅ (`Logs`) | ❌ | Later 📴 |
 | Phone layout | ✅ | ✅ | |
-| Dark mode | ✅ (toggle, or follow the system) | 🟡 (follows the system only) | Later 📴 |
+| Dark mode | ✅ (toggle, or follow the system) | ✅ (System, Light or Dark) | |
 | Color themes | ✅ (six) | ❌ | Later 📴 |
 | Install as an app (PWA) | ✅ | ❌ | Later 📴 |
 | Translations | ✅ (`load_i18n`) | ❌ | Skip for now (needs no camera if picked up) |
@@ -303,8 +303,8 @@ real or fake.
 | Limit a viewer to some cameras | Login and TLS | Frigate |
 | See and end your sessions | Login and TLS | Sloop idea |
 | Reverse proxy auth | Login and TLS | Frigate |
-| App shell redesign ([UI.md](UI.md)) | Web UI | Frigate |
-| Dark mode toggle and color themes | Web UI | Frigate |
+| Command menu | Web UI | Frigate |
+| Color themes | Web UI | Frigate |
 | Settings and config editor | Web UI | Frigate |
 | Logs page | Web UI | Frigate |
 | Install as an app (PWA) | Web UI | Frigate |

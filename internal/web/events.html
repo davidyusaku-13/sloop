@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Events - Sloop</title>
+<link rel="stylesheet" href="/style.css">
+<script>window.sloopLiveStorage = true;</script>
+<script src="/nav.js"></script>
+<script src="/cams.js"></script>
+</head>
+<body>
+<main class="events-page">
+  <h1>Events</h1>
+  <div class="filters">
+    <label>Camera <select id="camera"><option value="">All cameras</option></select></label>
+    <label>Object <select id="label"><option value="">All objects</option></select></label>
+  </div>
+  <ul id="list" class="events-grid" aria-live="polite"><li class="empty">Loading events...</li></ul>
+</main>
+<script>
+// Every camera's latest tracked objects, newest first. The filters are in
+// the URL (?camera=phone&label=person), so a filtered view can be shared.
+const { cams, el } = Sloop;
+const list = document.getElementById("list");
+const pick = { camera: document.getElementById("camera"), label: document.getElementById("label") };
+const PER_CAMERA = 200;
+let all = []; // [{cam, o}]
+
+function fillSelect(select, values, words) {
+  const want = new URLSearchParams(location.search).get(select.id) || "";
+  select.replaceChildren(select.options[0], ...values.map((v) => el("option", { value: v, textContent: words(v) })));
+  // Keep a value from the URL even before it shows up in the events.
+  if (want && !values.includes(want)) select.append(el("option", { value: want, textContent: words(want) }));
+  select.value = want;
+}
+
+function render() {
+  const camera = pick.camera.value, label = pick.label.value;
+  const shown = all.filter((e) => (!camera || e.cam === camera) && (!label || e.o.label === label));
+  if (!shown.length) {
+    list.replaceChildren(Sloop.emptyItem(all.length ? "No events match these filters" : "No events yet"));
+    return;
+  }
+  const several = cams.size > 1;
+  list.replaceChildren(...shown.map((e) => Sloop.eventItem(e.cam, e.o, { showCamera: several })));
+}
+
+async function load() {
+  const withObjects = [...cams.values()].filter((c) => c.objects).map((c) => c.name);
+  fillSelect(pick.camera, withObjects, (v) => v);
+  if (!withObjects.length) {
+    list.replaceChildren(Sloop.emptyItem("Object detection is off for every camera, so there are no events. Turn it on with detect: in sloop.yml."));
+    return;
+  }
+  const results = await Promise.allSettled(withObjects.map((name) => Sloop.fetchEvents(name, PER_CAMERA)));
+  all = results.flatMap((r, i) => r.status === "fulfilled" ? r.value.map((o) => ({ cam: withObjects[i], o })) : []);
+  all.sort((a, b) => new Date(b.o.start) - new Date(a.o.start));
+  if (results.every((r) => r.status === "rejected")) {
+    list.replaceChildren(Sloop.emptyItem("Couldn't load events"));
+    return;
+  }
+  fillSelect(pick.label, [...new Set(all.map((e) => e.o.label))].sort(), Sloop.labelName);
+  render();
+}
+
+for (const select of Object.values(pick)) {
+  select.addEventListener("change", () => {
+    const q = new URLSearchParams();
+    for (const [k, s] of Object.entries(pick)) if (s.value) q.set(k, s.value);
+    history.replaceState(null, "", q.size ? `?${q}` : location.pathname);
+    render();
+  });
+}
+
+Sloop.connect((msg) => {
+  // A finished object, or a recording that its "Play recording" link needs.
+  if (["snapshot", "object.end", "recording.added", "storage.deleted"].includes(msg.type)) load();
+});
+</script>
+</body>
+</html>

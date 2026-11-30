@@ -83,10 +83,10 @@ password yet: anyone on your Wi-Fi can watch it.
 ## Motion detection
 
 Sloop checks each camera's live preview for motion 5 times a second, with
-a port of Frigate's motion detector in plain Go. The camera card shows
+a port of Frigate's motion detector in plain Go. The camera's tile shows
 **Motion** while something moves, and recordings with motion are marked
-in the list. Motion counts once it shows in two frames in a row, so a
-flicker of noise in a dark scene doesn't. A motion period ends 30 seconds
+in the camera's Recordings list. Motion counts once it shows in two frames
+in a row, so a flicker of noise in a dark scene doesn't. A motion period ends 30 seconds
 after the last movement.
 
 It learns the scene first, so motion starts showing about 10 seconds after
@@ -109,11 +109,14 @@ While there's motion, Sloop checks the live preview for objects with
 YOLOX-Nano (Apache-2.0) through Microsoft's ONNX Runtime, about 8 ms a frame
 on a CPU. By default it reports people; list more labels under
 `detect: objects:` per camera (COCO names like `car`, `dog`, `cell_phone`).
-The camera card shows what's in view, and recordings are tagged with it.
+The camera's tile on the Live page shows what's in view, and recordings
+are tagged with it.
 
 Each object is followed across frames, so two people are two events. The
-**Events** list on the camera card shows each one with its best snapshot,
-how long it stayed, and a link to the moment it appeared in the recording.
+**Events** page shows them from every camera (filter by camera or
+object), and a camera's page has its own Events tab. Each event has its
+best snapshot, how long it stayed, and a link to the moment it appeared in
+the recording.
 Snapshots are kept in a `snapshots` folder next to the camera's recordings
 and deleted with them. To ignore small or huge boxes, or use another score
 for one label, add filters (areas are shares of the frame, so 0.01 is 1%):
@@ -131,7 +134,7 @@ for one label, add filters (areas are shares of the frame, so 0.01 is 1%):
 A zone is an area of the picture, like a doorway or a driveway, in
 Frigate's format. An object is in a zone when the bottom center of its box,
 where a person's feet are, is inside it for `inertia` checked frames in a
-row (3 by default). The camera card then shows "Person in Front door", and
+row (3 by default). The camera's tile then shows "Person in Front door", and
 the event lists the zones the object entered. Draw zones on the **Masks
 and zones** page, which writes the lines for `sloop.yml`:
 

@@ -3,373 +3,73 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sloop</title>
+<title>Live - Sloop</title>
 <link rel="stylesheet" href="/style.css">
+<script>window.sloopLiveStorage = true;</script>
 <script src="/nav.js"></script>
+<script src="/cams.js"></script>
 </head>
 <body>
-<header>
-  <a class="brand" href="/">Sloop</a>
-  <div class="header-right">
-    <span id="disk" aria-live="polite"></span>
-    <nav id="nav" aria-label="Main" hidden>
-      <a href="/">Cameras</a>
-      <a href="/users" id="nav-users" hidden>Users</a>
-      <a href="/account">Account</a>
-      <a href="/masks">Masks and zones</a>
-      <a href="/latency">Delay test</a>
-      <span class="who" id="who"></span>
-      <form method="post" action="/logout"><button type="submit">Log out</button></form>
-    </nav>
-  </div>
-</header>
-<div id="warn" role="alert" hidden></div>
-<main id="cams" class="grid"><p class="empty">Loading cameras...</p></main>
+<main id="cams" class="grid" aria-label="Cameras"><p class="empty">Loading cameras...</p></main>
 <script>
 const root = document.getElementById("cams");
+const { cams, el } = Sloop;
 
-function cameraCard(cam) {
-  const card = document.createElement("section");
-  card.className = "cam";
-  card.innerHTML = `
-    <img alt="Live view of ${cam.name}" src="/live/${encodeURIComponent(cam.name)}">
+// tile is one camera's live view, name and status. It opens the camera's page.
+function tile(cam) {
+  const a = el("a", { className: "cam", href: `/camera/${encodeURIComponent(cam.name)}` });
+  a.dataset.cam = cam.name;
+  a.innerHTML = `
+    <img alt="" src="/live/${encodeURIComponent(cam.name)}">
     <div class="bar">
       <span class="name-wrap"><span class="name"></span><span class="motion" hidden>Motion</span><span class="labels"></span></span>
       <span class="status" aria-live="polite"></span>
-    </div>
-    <details class="events" ${cam.objects ? "" : "hidden"}><summary>Events</summary><ul></ul></details>
-    <details class="recordings"><summary>Recordings<span class="usage"></span></summary><ul></ul></details>`;
-  card.querySelector(".name").textContent = cam.name;
-  const recordings = card.querySelector("details.recordings");
-  recordings.addEventListener("toggle", () => {
-    if (recordings.open) loadRecordings(cam.name, recordings.querySelector("ul"));
-  });
-  const events = card.querySelector("details.events");
-  events.addEventListener("toggle", () => {
-    if (events.open) loadEvents(cam.name, events.querySelector("ul"));
-  });
-  return card;
+    </div>`;
+  a.querySelector(".name").textContent = cam.name;
+  a.querySelector("img").alt = `Live view of ${cam.name}`;
+  return a;
 }
-
-function formatSeconds(s) {
-  s = Math.max(1, Math.round(s));
-  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
-}
-
-// loadEvents lists the camera's latest tracked objects, each with its
-// snapshot, the box it was found in, and a link to the moment it appeared.
-async function loadEvents(name, list) {
-  const cam = encodeURIComponent(name);
-  let objs;
-  try {
-    objs = await (await fetch(`/api/cameras/${cam}/objects?limit=50`)).json();
-  } catch {
-    list.replaceChildren(emptyItem("Couldn't load events"));
-    return;
-  }
-  if (!objs.length) {
-    list.replaceChildren(emptyItem("No events yet"));
-    return;
-  }
-  list.replaceChildren(...objs.map((o) => {
-    const li = Object.assign(document.createElement("li"), { className: "event" });
-    if (o.snapshot) {
-      const src = `/api/cameras/${cam}/objects/${encodeURIComponent(o.id)}/snapshot.jpg`;
-      const snap = Object.assign(document.createElement("a"), { className: "snap", href: src, target: "_blank" });
-      snap.append(Object.assign(document.createElement("img"), { src, loading: "lazy", alt: `Snapshot of ${labelName(o.label).toLowerCase()}` }));
-      if (o.box) {
-        const b = Object.assign(document.createElement("span"), { className: "box" });
-        Object.assign(b.style, { left: `${o.box.x * 100}%`, top: `${o.box.y * 100}%`, width: `${o.box.w * 100}%`, height: `${o.box.h * 100}%` });
-        snap.append(b);
-      }
-      li.append(snap);
-    }
-    const text = document.createElement("div");
-    const start = new Date(o.start);
-    const when = start.toDateString() === new Date().toDateString()
-      ? start.toLocaleTimeString()
-      : start.toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" });
-    text.append(
-      Object.assign(document.createElement("strong"), { textContent: `${labelName(o.label)}, ${Math.round(o.score * 100)}%` }),
-      Object.assign(document.createElement("span"), { textContent: `${when}, for ${formatSeconds((new Date(o.end) - start) / 1000)}` }),
-    );
-    if (o.zones && o.zones.length) {
-      text.append(Object.assign(document.createElement("span"), { textContent: "Entered " + o.zones.map((z) => zoneName(name, z)).join(", ") }));
-    }
-    if (o.recording) {
-      text.append(Object.assign(document.createElement("a"), {
-        href: `/recordings/${cam}/${o.recording.file}#t=${Math.max(0, Math.floor(o.recording.offset - 2))}`,
-        textContent: "Play recording",
-      }));
-    } else {
-      text.append(Object.assign(document.createElement("span"), { className: "hint", textContent: "Recording not ready yet" }));
-    }
-    li.append(text);
-    return li;
-  }));
-}
-
-// labelName turns a model label into words: cell_phone becomes "Cell phone".
-function labelName(label) {
-  const words = label.replace(/_/g, " ");
-  return words.charAt(0).toUpperCase() + words.slice(1);
-}
-
-// zoneName is a zone's friendly_name from sloop.yml, or its name in words.
-function zoneName(camName, zone) {
-  const cam = cams.get(camName);
-  const z = cam && (cam.zones || []).find((z) => z.name === zone);
-  return (z && z.friendly_name) || labelName(zone);
-}
-
-function emptyItem(text) {
-  return Object.assign(document.createElement("li"), { className: "empty", textContent: text });
-}
-
-function formatDuration(seconds) {
-  const h = Math.floor(seconds / 3600), m = Math.round((seconds % 3600) / 60);
-  return h ? `${h} h ${m} min` : `${m} min`;
-}
-
-// loadRecordings lists the days with recordings; each day opens to its
-// segments. Days that were open stay open when the list reloads.
-async function loadRecordings(name, list) {
-  const open = new Set([...list.querySelectorAll("details[open]")].map((d) => d.dataset.date));
-  const cam = encodeURIComponent(name);
-  let days;
-  try {
-    days = await (await fetch(`/api/cameras/${cam}/recordings/days`)).json();
-  } catch {
-    list.replaceChildren(emptyItem("Couldn't load recordings"));
-    return;
-  }
-  if (!days.length) {
-    list.replaceChildren(emptyItem("No recordings yet"));
-    return;
-  }
-  list.replaceChildren(...days.map((d) => {
-    const li = document.createElement("li");
-    const day = Object.assign(document.createElement("details"), { className: "day" });
-    day.dataset.date = d.date;
-    const label = new Date(d.date + "T00:00:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
-    day.append(Object.assign(document.createElement("summary"), {
-      textContent: `${label}: ${formatDuration(d.seconds)}, ${formatBytes(d.size)}` +
-        (d.motion_segments ? `, motion in ${d.motion_segments}` : "") +
-        Object.entries(d.objects || {}).map(([l, n]) => `, ${labelName(l).toLowerCase()} in ${n}`).join(""),
-    }));
-    const segs = document.createElement("ul");
-    day.append(segs);
-    day.addEventListener("toggle", () => { if (day.open) loadDay(cam, d.date, segs); });
-    li.append(day);
-    if (open.has(d.date)) day.open = true;
-    return li;
-  }));
-}
-
-async function loadDay(cam, date, list) {
-  list.replaceChildren(emptyItem("Loading..."));
-  const from = new Date(date + "T00:00:00");
-  const to = new Date(from);
-  to.setDate(to.getDate() + 1);
-  const q = `from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}&limit=5000`;
-  try {
-    const segments = await (await fetch(`/api/cameras/${cam}/recordings?${q}`)).json();
-    list.replaceChildren(...segments.map((s) => {
-      const li = document.createElement("li");
-      const a = document.createElement("a");
-      a.href = `/recordings/${cam}/${s.file}`;
-      const t = (d) => new Date(d).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-      a.textContent = `${t(s.start)} to ${t(s.end)} (${formatBytes(s.size)})`;
-      if (s.motion) a.append(Object.assign(document.createElement("span"), { className: "tag", textContent: "Motion" }));
-      for (const l of s.objects || []) {
-        a.append(Object.assign(document.createElement("span"), { className: "tag object", textContent: labelName(l) }));
-      }
-      li.append(a);
-      return li;
-    }));
-  } catch {
-    list.replaceChildren(emptyItem("Couldn't load this day"));
-  }
-}
-
-function formatBytes(n) {
-  if (n >= 1024 ** 4) return (n / 1024 ** 4).toFixed(1) + " TB";
-  if (n >= 1024 ** 3) return (n / 1024 ** 3).toFixed(1) + " GB";
-  return Math.round(n / 1024 ** 2) + " MB";
-}
-
-function updateStorage(st) {
-  document.getElementById("disk").textContent =
-    `${formatBytes(st.free_bytes)} free of ${formatBytes(st.total_bytes)}, recordings use ${formatBytes(st.used_bytes)}`;
-  const warn = document.getElementById("warn");
-  warn.hidden = !st.low_space;
-  if (st.low_space) {
-    warn.textContent = `The disk is almost full: ${formatBytes(st.free_bytes)} free, and Sloop keeps at least ` +
-      `${formatBytes(st.min_free_bytes)} free. It has deleted all the recordings it can. Free up space on the disk, ` +
-      `or lower storage.min_free_gb in sloop.yml.`;
-  }
-  for (const card of document.querySelectorAll(".cam")) {
-    const u = st.cameras[card.dataset.cam];
-    card.querySelector(".usage").textContent = u ? `(${formatBytes(u.bytes)})` : "";
-  }
-}
-
-// Camera state by name, built from the snapshot and updated by events.
-const cams = new Map();
 
 function showStatus(name) {
   const cam = cams.get(name);
-  const el = document.querySelector(`[data-cam="${CSS.escape(name)}"] .status`);
-  if (!cam || !el) return;
-  el.className = "status " + (cam.online ? "online" : "offline");
-  el.title = cam.online ? "" : (cam.reason || "");
-  if (cam.online) el.textContent = cam.recording ? "Live, recording" : "Live";
-  else if (cam.retryAt) el.textContent = `Offline, retrying in ${Math.max(1, Math.round((cam.retryAt - Date.now()) / 1000))} s`;
-  else el.textContent = "Offline, reconnecting";
+  const card = root.querySelector(`[data-cam="${CSS.escape(name)}"]`);
+  if (!cam || !card) return;
+  const st = Sloop.status(cam);
+  Object.assign(card.querySelector(".status"), { className: st.cls, textContent: st.text, title: st.title });
 
-  const card = el.closest(".cam");
   const moving = Boolean(cam.motion && cam.motion.active);
-  card.classList.toggle("moving", moving);
+  const tracking = Boolean(cam.objects && cam.objects.seen.length);
+  card.classList.toggle("moving", moving && !tracking);
+  card.classList.toggle("tracking", tracking);
   const badge = card.querySelector(".motion");
   badge.hidden = !moving;
   badge.title = moving && cam.motion.since ? "Since " + new Date(cam.motion.since).toLocaleTimeString() : "";
-
-  // One badge per label and zone, with a count when several are in view:
-  // "Person ×2", "Person in Front door".
-  const groups = new Map();
-  for (const o of (cam.objects && cam.objects.seen) || []) {
-    const zones = (o.zones || []).map((z) => zoneName(name, z)).join(", ");
-    const key = labelName(o.label) + (zones ? ` in ${zones}` : "");
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(o);
-  }
-  card.querySelector(".labels").replaceChildren(...[...groups].map(([key, objs]) => Object.assign(document.createElement("span"), {
-    className: "object-badge",
-    textContent: key + (objs.length > 1 ? ` ×${objs.length}` : ""),
-    title: objs.map((o) => `Score ${Math.round(o.score * 100)}%, since ${new Date(o.since).toLocaleTimeString()}`).join("\n"),
-  })));
+  card.querySelector(".labels").replaceChildren(...Sloop.badges(name));
 }
 
-function buildCards(list) {
-  cams.clear();
-  for (const cam of list) cams.set(cam.name, { ...cam });
-  if (!list.length) {
+function buildTiles() {
+  if (!cams.size) {
     root.innerHTML = "<p class='empty'>No cameras in sloop.yml.</p>";
     return;
   }
-  // Keep existing cards (and their live images) when the same cameras come back.
-  const same = list.length === root.querySelectorAll(".cam").length &&
-    list.every((cam) => root.querySelector(`[data-cam="${CSS.escape(cam.name)}"]`));
-  if (!same) {
-    root.replaceChildren(...list.map((cam) => {
-      const card = cameraCard(cam);
-      card.dataset.cam = cam.name;
-      return card;
-    }));
-  }
-  for (const cam of list) showStatus(cam.name);
+  // Keep existing tiles (and their live images) when the same cameras come back.
+  const same = cams.size === root.querySelectorAll(".cam").length &&
+    [...cams.keys()].every((name) => root.querySelector(`[data-cam="${CSS.escape(name)}"]`));
+  if (!same) root.replaceChildren(...[...cams.values()].map(tile));
+  for (const name of cams.keys()) showStatus(name);
 }
 
-function reloadOpenRecordings() {
-  for (const card of document.querySelectorAll(".cam")) {
-    const details = card.querySelector("details.recordings");
-    if (details.open) loadRecordings(card.dataset.cam, details.querySelector("ul"));
-  }
-}
-
-function reloadOpenEvents(name) {
-  const details = document.querySelector(`[data-cam="${CSS.escape(name)}"] details.events`);
-  if (details && details.open) loadEvents(name, details.querySelector("ul"));
-}
-
-function handle(msg) {
-  const cam = msg.camera && cams.get(msg.camera);
-  switch (msg.type) {
-    case "snapshot":
-      buildCards(msg.data.cameras);
-      updateStorage(msg.data.storage);
-      break;
-    case "camera.online":
-      if (cam) Object.assign(cam, { online: true, reason: "", retryAt: 0 });
-      break;
-    case "camera.offline":
-      if (cam) Object.assign(cam, { online: false, reason: msg.data.reason });
-      break;
-    case "camera.restarting":
-      if (cam) Object.assign(cam, { online: false, retryAt: Date.now() + msg.data.retry_in_seconds * 1000 });
-      break;
-    case "storage.status":
-    case "storage.low":
-    case "storage.ok":
-      updateStorage(msg.data);
-      break;
-    case "motion.start":
-      if (cam) cam.motion = { ...cam.motion, active: true, since: msg.time };
-      break;
-    case "motion.end":
-      if (cam) cam.motion = { ...cam.motion, active: false };
-      reloadOpenRecordings(); // segments may now show motion
-      break;
-    case "object.start":
-      if (cam && cam.objects) {
-        const o = msg.data.object;
-        cam.objects.seen = [...cam.objects.seen.filter((s) => s.id !== msg.data.id), { id: msg.data.id, label: o.label, score: o.score, since: msg.time, zones: [] }];
-      }
-      break;
-    case "object.update":
-      if (cam && cam.objects) {
-        cam.objects.seen = cam.objects.seen.map((s) => s.id === msg.data.id ? { ...s, zones: msg.data.current_zones } : s);
-      }
-      break;
-    case "object.end":
-      if (cam && cam.objects) cam.objects.seen = cam.objects.seen.filter((s) => s.id !== msg.data.id);
-      reloadOpenRecordings();
-      if (cam) reloadOpenEvents(msg.camera);
-      break;
-    case "storage.deleted":
-    case "recording.added":
-      reloadOpenRecordings();
-      if (cam) reloadOpenEvents(msg.camera); // "Play recording" may now work
-      break;
-  }
-  if (cam) showStatus(msg.camera);
-}
-
-function showDisconnected() {
-  for (const el of document.querySelectorAll(".status")) {
-    el.className = "status offline";
-    el.textContent = "Sloop is not responding";
-  }
-}
-
-let retryDelay = 1000;
-
-function connect() {
-  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/ws`);
-  ws.onopen = () => { retryDelay = 1000; };
-  ws.onmessage = (e) => handle(JSON.parse(e.data));
-  ws.onclose = async () => {
-    // A refused connection may mean the session ended, for example after a
-    // password change. /api/me tells us; it answers 401 then.
-    try {
-      if ((await fetch("/api/me")).status === 401) {
-        location.href = "/login?next=" + encodeURIComponent(location.pathname);
-        return;
-      }
-    } catch {
-      showDisconnected();
-    }
-    setTimeout(connect, retryDelay);
-    retryDelay = Math.min(retryDelay * 2, 30000);
-  };
-}
+Sloop.connect((msg) => {
+  if (msg.type === "snapshot") buildTiles();
+  else if (msg.camera) showStatus(msg.camera);
+}, () => {
+  for (const s of root.querySelectorAll(".status")) Object.assign(s, { className: "status offline", textContent: "Sloop is not responding" });
+});
 
 // Count down "retrying in N s" between events.
 setInterval(() => {
   for (const [name, cam] of cams) if (!cam.online && cam.retryAt) showStatus(name);
 }, 1000);
-
-connect();
 </script>
 </body>
 </html>
