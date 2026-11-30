@@ -71,6 +71,17 @@ cameras:
     #     friendly_name: Front door
     #     coordinates: 0.1,0.5,0.4,0.5,0.4,1,0.1,1
     #     objects: [person]
+    # Review items, as in Frigate: alerts are people and cars by default,
+    # everything else detections. With required_zones, an object counts only
+    # inside those zones.
+    # review:
+    #   alerts:
+    #     labels: [person, car]
+    #     required_zones: [front_door]
+    #     cutoff_time: 40
+    #   detections:
+    #     enabled: true
+    #     cutoff_time: 30
     motion:
       # Motion detection on the live preview, ported from Frigate. These are
       # the defaults; most cameras only need threshold or contour_area tuned.

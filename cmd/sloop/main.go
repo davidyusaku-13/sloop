@@ -28,6 +28,7 @@ import (
 	"github.com/davidyusaku-13/sloop/internal/events"
 	"github.com/davidyusaku-13/sloop/internal/motion"
 	"github.com/davidyusaku-13/sloop/internal/record"
+	"github.com/davidyusaku-13/sloop/internal/review"
 	"github.com/davidyusaku-13/sloop/internal/tlsutil"
 	"github.com/davidyusaku-13/sloop/internal/web"
 )
@@ -185,7 +186,45 @@ func run(configPath string, log *slog.Logger) error {
 						log.Error("saving a tracked object failed", "camera", name, "err", err)
 					}
 				}
-				wg.Go(func() { cam.Objects.Run(ctx) })
+				cam.Review = review.NewMaintainer(name, reviewRules(cc))
+				saveReview := func(typ string) func(review.Item) {
+					return func(it review.Item) {
+						thumb := false
+						if it.Thumb != nil {
+							if err := record.SaveReviewThumb(recordDir, it.ID, it.Thumb); err != nil {
+								log.Warn("saving a review thumbnail failed", "camera", name, "id", it.ID, "err", err)
+							} else {
+								thumb = true
+							}
+						}
+						// Not ctx: the item still open at shutdown is saved too.
+						if err := cat.SaveReview(context.Background(), it, thumb); err != nil {
+							log.Error("saving a review item failed", "camera", name, "id", it.ID, "err", err)
+						}
+						switch typ {
+						case events.ReviewStart:
+							log.Info("review item started", "camera", name, "id", it.ID, "severity", it.Severity, "objects", it.Objects)
+						case events.ReviewEnd:
+							log.Info("review item ended", "camera", name, "id", it.ID, "severity", it.Severity, "objects", it.Objects)
+						}
+						it.Thumb = nil
+						bus.Publish(events.Event{Type: typ, Camera: name, Time: time.Now(), Data: it})
+					}
+				}
+				cam.Review.OnStart = saveReview(events.ReviewStart)
+				cam.Review.OnUpdate = saveReview(events.ReviewUpdate)
+				cam.Review.OnEnd = saveReview(events.ReviewEnd)
+				cam.Objects.OnFrame = func(at time.Time, frame []byte, objs []detect.FrameObject) {
+					list := make([]review.Object, len(objs))
+					for i, o := range objs {
+						list[i] = review.Object{ID: o.ID, Label: o.Label, Start: o.Start, Zones: o.Zones, Detected: o.Detected}
+					}
+					cam.Review.Frame(at, frame, list)
+				}
+				wg.Go(func() {
+					cam.Objects.Run(ctx)
+					cam.Review.Stop() // after the last frame
+				})
 			}
 		}
 	}
@@ -350,4 +389,19 @@ func detectZones(cc *config.Camera) []detect.Zone {
 		})
 	}
 	return out
+}
+
+// reviewRules turns a camera's review settings into the review package's.
+func reviewRules(cc *config.Camera) review.Rules {
+	level := func(l config.ReviewLevel) review.Level {
+		var labels []string
+		if l.Labels != nil {
+			labels = append([]string{}, l.Labels...)
+		}
+		return review.Level{
+			Enabled: l.IsEnabled(), Labels: labels, RequiredZones: append([]string{}, l.RequiredZones...),
+			Cutoff: time.Duration(l.CutoffTime) * time.Second,
+		}
+	}
+	return review.Rules{Alerts: level(cc.Review.Alerts), Detections: level(cc.Review.Detections)}
 }

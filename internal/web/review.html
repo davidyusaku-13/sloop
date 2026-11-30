@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Review - Sloop</title>
+<link rel="stylesheet" href="/style.css">
+<script>window.sloopLiveStorage = true;</script>
+<script src="/nav.js"></script>
+<script src="/cams.js"></script>
+</head>
+<body>
+<main class="events-page review-page">
+  <div class="review-head">
+    <h1>Review</h1>
+    <div class="severity-tabs" role="tablist" aria-label="Severity">
+      <button type="button" role="tab" data-severity="alert">Alerts <span class="count"></span></button>
+      <button type="button" role="tab" data-severity="detection">Detections <span class="count"></span></button>
+    </div>
+  </div>
+  <div class="filters">
+    <label>Camera <select id="camera"><option value="">All cameras</option></select></label>
+    <label>Time <select id="range">
+      <option value="24h">Last 24 hours</option>
+      <option value="7d">Last 7 days</option>
+      <option value="all">All</option>
+    </select></label>
+    <label class="check"><input type="checkbox" id="reviewed"> Show reviewed</label>
+  </div>
+  <ul id="list" class="events-grid review-grid" aria-live="polite"><li class="empty">Loading...</li></ul>
+  <p><button type="button" id="mark-all" hidden>Mark these as reviewed</button></p>
+</main>
+<script>
+// Alerts and detections, newest first. Opening one plays its recording and
+// marks it reviewed for you. The view is in the URL (?severity=detection&
+// camera=phone&range=7d&reviewed=1), so it can be shared.
+const { cams, el } = Sloop;
+const list = document.getElementById("list");
+const pick = { camera: document.getElementById("camera"), range: document.getElementById("range"), reviewed: document.getElementById("reviewed") };
+const markAll = document.getElementById("mark-all");
+const RANGES = { "24h": 24 * 3600e3, "7d": 7 * 24 * 3600e3, all: 0 };
+let items = [];
+let severity = "alert";
+
+function readURL() {
+  const q = new URLSearchParams(location.search);
+  severity = q.get("severity") === "detection" ? "detection" : "alert";
+  pick.range.value = RANGES[q.get("range")] !== undefined ? q.get("range") : "24h";
+  pick.reviewed.checked = q.get("reviewed") === "1";
+  return q.get("camera") || "";
+}
+
+function writeURL() {
+  const q = new URLSearchParams();
+  if (severity !== "alert") q.set("severity", severity);
+  if (pick.camera.value) q.set("camera", pick.camera.value);
+  if (pick.range.value !== "24h") q.set("range", pick.range.value);
+  if (pick.reviewed.checked) q.set("reviewed", "1");
+  history.replaceState(null, "", q.size ? `?${q}` : location.pathname);
+}
+
+function ago(t) {
+  const s = Math.max(0, (Date.now() - t) / 1000);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return `${Math.floor(s / 86400)} d ago`;
+}
+
+function lasted(it) {
+  if (!it.end) return "in progress";
+  const s = Math.max(1, Math.round((new Date(it.end) - new Date(it.start)) / 1000));
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
+}
+
+function recordingURL(it) {
+  const r = it.recording;
+  return r && `/recordings/${encodeURIComponent(it.camera)}/${r.file}#t=${Math.max(0, Math.floor(r.offset - 2))}`;
+}
+
+async function mark(refs, reviewed = true) {
+  try {
+    await sloopFetch("POST", "/api/review/reviewed", { items: refs.map((it) => ({ camera: it.camera, id: it.id })), reviewed });
+  } catch (e) {
+    alert(e.message);
+    return;
+  }
+  const ids = new Set(refs.map((it) => it.camera + "/" + it.id));
+  for (const it of items) if (ids.has(it.camera + "/" + it.id)) it.reviewed = reviewed;
+  render();
+}
+
+function card(it) {
+  const start = new Date(it.start);
+  const li = el("li", { className: "event review-item" + (it.reviewed ? " reviewed" : "") + (it.end ? "" : " live") });
+  const href = recordingURL(it);
+  const snap = el(href ? "a" : "div", { className: "snap" });
+  if (href) Object.assign(snap, { href, target: "_blank", title: "Play the recording" });
+  if (it.thumbnail) {
+    // An item in progress gets a newer thumbnail as more objects show up.
+    const v = it.end ? "" : `?v=${Date.now()}`;
+    snap.append(el("img", { src: `/api/cameras/${encodeURIComponent(it.camera)}/review/${encodeURIComponent(it.id)}/thumbnail.jpg${v}`, loading: "lazy", alt: "" }));
+  } else {
+    snap.classList.add("none");
+    snap.textContent = "No picture";
+  }
+  const chips = el("span", { className: "chips" }, ...it.objects.map((l) => el("span", { className: "chip", textContent: Sloop.labelName(l) })));
+  if (!it.end) chips.append(el("span", { className: "chip live", textContent: "In progress" }));
+  snap.append(chips);
+  if (href) snap.addEventListener("click", () => { if (!it.reviewed) mark([it]); });
+
+  const info = el("div", { className: "info" },
+    el("strong", { textContent: (cams.size > 1 ? `${it.camera} · ` : "") + start.toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" }) }),
+    el("span", { className: "meta", textContent: `${ago(start)}, ${lasted(it)}` }),
+  );
+  if (it.zones.length) info.append(el("span", { textContent: "In " + it.zones.map((z) => Sloop.zoneName(it.camera, z)).join(", ") }));
+  if (!href) info.append(el("span", { className: "hint", textContent: "Recording not ready yet" }));
+  const toggle = el("button", { type: "button", className: "mark", textContent: it.reviewed ? "Mark as not reviewed" : "Mark as reviewed" });
+  toggle.addEventListener("click", () => mark([it], !it.reviewed));
+  info.append(toggle);
+  li.append(snap, info);
+  return li;
+}
+
+function render() {
+  const camera = pick.camera.value;
+  const inView = items.filter((it) => !camera || it.camera === camera);
+  for (const b of document.querySelectorAll("[data-severity]")) {
+    const n = inView.filter((it) => it.severity === b.dataset.severity && !it.reviewed).length;
+    b.setAttribute("aria-selected", String(b.dataset.severity === severity));
+    b.querySelector(".count").textContent = n ? `· ${n}` : "";
+  }
+  const shown = inView.filter((it) => it.severity === severity && (pick.reviewed.checked || !it.reviewed));
+  const unreviewed = shown.filter((it) => !it.reviewed);
+  markAll.hidden = !unreviewed.length;
+  if (!shown.length) {
+    const what = severity === "alert" ? "alerts" : "detections";
+    const anyReviewed = inView.some((it) => it.severity === severity && it.reviewed);
+    list.replaceChildren(Sloop.emptyItem(anyReviewed && !pick.reviewed.checked
+      ? `You've reviewed all the ${what} in this time. Tick "Show reviewed" to see them again.`
+      : `No ${what} in this time.`));
+    return;
+  }
+  list.replaceChildren(...shown.map(card));
+}
+
+let loading = null;
+async function load() {
+  if (loading) return loading;
+  loading = (async () => {
+    const q = new URLSearchParams({ limit: "5000" });
+    const span = RANGES[pick.range.value];
+    if (span) q.set("from", new Date(Date.now() - span).toISOString());
+    try {
+      items = await (await sloopFetch("GET", `/api/review?${q}`)).json();
+    } catch {
+      list.replaceChildren(Sloop.emptyItem("Couldn't load review items"));
+      return;
+    }
+    render();
+  })();
+  try { await loading; } finally { loading = null; }
+}
+
+markAll.addEventListener("click", () => {
+  const camera = pick.camera.value;
+  mark(items.filter((it) => it.severity === severity && !it.reviewed && (!camera || it.camera === camera)));
+});
+for (const b of document.querySelectorAll("[data-severity]")) {
+  b.addEventListener("click", () => { severity = b.dataset.severity; writeURL(); render(); });
+}
+pick.camera.addEventListener("change", () => { writeURL(); render(); });
+pick.reviewed.addEventListener("change", () => { writeURL(); render(); });
+pick.range.addEventListener("change", () => { writeURL(); load(); });
+
+let wantCamera = readURL();
+let reloadTimer = 0;
+Sloop.connect((msg) => {
+  if (msg.type === "snapshot") {
+    const names = [...cams.values()].filter((c) => c.objects).map((c) => c.name);
+    pick.camera.replaceChildren(pick.camera.options[0], ...names.map((n) => el("option", { value: n, textContent: n })));
+    if (wantCamera && !names.includes(wantCamera)) pick.camera.append(el("option", { value: wantCamera, textContent: wantCamera }));
+    pick.camera.value = wantCamera || pick.camera.value;
+    wantCamera = "";
+    if (!names.length) {
+      list.replaceChildren(Sloop.emptyItem("Object detection is off for every camera, so there's nothing to review. Turn it on with detect: in sloop.yml."));
+      return;
+    }
+    load();
+  } else if (msg.type.startsWith("review.") || msg.type === "recording.added" || msg.type === "storage.deleted") {
+    // Several can come at once; load once they settle.
+    clearTimeout(reloadTimer);
+    reloadTimer = setTimeout(load, 500);
+  }
+});
+// Keep "5 min ago" current.
+setInterval(render, 60000);
+</script>
+</body>
+</html>

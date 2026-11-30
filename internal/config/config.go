@@ -126,7 +126,32 @@ type Camera struct {
 	// Zones are areas tracked objects can enter, by name, in Frigate's
 	// format.
 	Zones map[string]*Zone `yaml:"zones"`
+	// Review sorts tracked objects into alerts and detections.
+	Review Review `yaml:"review"`
 }
+
+// Review sorts a camera's tracked objects into review items, in Frigate's
+// format: alerts are the ones worth a look, detections the rest.
+type Review struct {
+	Alerts     ReviewLevel `yaml:"alerts"`
+	Detections ReviewLevel `yaml:"detections"`
+}
+
+// ReviewLevel is the rule for alerts or for detections.
+type ReviewLevel struct {
+	Enabled *bool `yaml:"enabled"`
+	// Labels count for this level. Alerts default to person and car;
+	// detections to every label.
+	Labels Labels `yaml:"labels"`
+	// RequiredZones, when set, means an object counts only while it's in
+	// one of these zones.
+	RequiredZones Labels `yaml:"required_zones"`
+	// CutoffTime ends an item this many seconds after its last activity:
+	// 40 for alerts and 30 for detections by default.
+	CutoffTime int `yaml:"cutoff_time"`
+}
+
+func (l ReviewLevel) IsEnabled() bool { return l.Enabled == nil || *l.Enabled }
 
 // Zone is an area of the frame. An object is in it when the bottom center
 // of its box, where a person's feet are, is inside the polygon.
@@ -453,6 +478,16 @@ func (c *Config) applyDefaults() {
 				z.Inertia = 3 // Frigate's default
 			}
 		}
+		r := &cam.Review
+		if r.Alerts.Labels == nil {
+			r.Alerts.Labels = []string{"person", "car"}
+		}
+		if r.Alerts.CutoffTime == 0 {
+			r.Alerts.CutoffTime = 40
+		}
+		if r.Detections.CutoffTime == 0 {
+			r.Detections.CutoffTime = 30
+		}
 	}
 }
 
@@ -580,6 +615,22 @@ func (c *Config) validate() error {
 			for _, label := range z.Objects {
 				if !slices.Contains(cam.Detect.Objects, label) {
 					errs = append(errs, fmt.Errorf("%s.objects: %s isn't in detect.objects, so it's never detected", at, label))
+				}
+			}
+		}
+		for i, l := range []ReviewLevel{cam.Review.Alerts, cam.Review.Detections} {
+			at := fmt.Sprintf("camera %q: review.%s", cam.Name, []string{"alerts", "detections"}[i])
+			if l.CutoffTime < 1 {
+				errs = append(errs, fmt.Errorf("%s.cutoff_time must be at least 1 second", at))
+			}
+			for _, label := range l.Labels {
+				if !knownLabels[label] {
+					errs = append(errs, fmt.Errorf("%s.labels: unknown label %q (labels look like person, car, dog, cell_phone)", at, label))
+				}
+			}
+			for _, zone := range l.RequiredZones {
+				if _, ok := cam.Zones[zone]; !ok {
+					errs = append(errs, fmt.Errorf("%s.required_zones: there's no zone %q in zones", at, zone))
 				}
 			}
 		}

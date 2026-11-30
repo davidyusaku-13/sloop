@@ -31,7 +31,7 @@ UI ([UI.md](UI.md)).
 | Object detection | 🟡 | Next (regions) |
 | Object tracking, zones, masks | 🟡 | Next / Later |
 | Recording | 🟡 | Next |
-| Review (alerts and detections) | ❌ | Next |
+| Review (alerts and detections) | 🟡 | Next (timeline) |
 | Snapshots and thumbnails | 🟡 | Next |
 | Live view | 🟡 | Later |
 | Web UI | 🟡 | Ongoing |
@@ -138,10 +138,11 @@ Frigate: [frigate/review](FUNCTIONS.md#frigatereview) (23),
 
 | Feature | Frigate | Sloop | Plan |
 |---|---|---|---|
-| Review items: alerts vs detections | ✅ | ❌ | Next |
+| Review items: alerts vs detections | ✅ | ✅ (`internal/review`, a port of the review maintainer and `severity.py`: `review.alerts` and `review.detections` with `labels`, `required_zones`, `cutoff_time`; held detections after an alert; a thumbnail per item) | |
 | Tracked objects (events) with start, end, label | ✅ | ✅ (`/api/cameras/{name}/objects`, the Events page and each camera's Events tab, link to the moment in the recording) | |
 | Per-object timeline | ✅ | ❌ | Later |
-| Mark reviewed | ✅ | ❌ | Later |
+| Skip stationary objects and ones that never moved | ✅ (`stationary`, `position_changes`) | ❌ (Sloop doesn't track either yet; a parked car would stay an alert) | Later |
+| Mark reviewed | ✅ (per user) | ✅ (per user, `POST /api/review/reviewed`) | |
 
 ## Snapshots and thumbnails
 
@@ -177,7 +178,7 @@ summary.
 | Live camera grid with status | ✅ (groups, editable layout, tile menu) | 🟡 (one tile per camera, motion and object outlines, object badges) | Later |
 | Single camera view with runtime toggles | ✅ | 🟡 (`/camera/{name}`: live view, fullscreen, Events and Recordings tabs; no toggles) | Later |
 | Recordings list and playback | ✅ (timeline scrubbing) | 🟡 (a list grouped by day) | Next (timeline) |
-| Review page | ✅ | ❌ | Next |
+| Review page | ✅ | 🟡 (Alerts and Detections tabs with counts, cards with thumbnails, camera and time filters, Mark as reviewed; no timeline or motion review) | Next (timeline) |
 | Explore page (tracked objects) | ✅ | 🟡 (Events page: every camera's events, filtered by camera and object) | Later (more filters) |
 | Exports page | ✅ | ❌ | Later |
 | Settings and config editor | ✅ (`config_save`, `config_raw`) | ❌ (Masks and zones page writes YAML to paste) | Later 📴 |
@@ -331,7 +332,7 @@ real or fake.
    run it only on the regions with motion.
 4. ~~**Tracking and events:** follow objects, and save events with snapshots.~~
    Done.
-5. **Review UI:** alerts and detections, timeline playback.
+5. ~~**Review UI:** alerts and detections~~, done. Left: timeline playback.
 6. ~~**Login**~~ and ~~**TLS**~~ Done. Then **MQTT and notifications**.
 
 Frigate's code isn't fully mapped here. The counts come from `FUNCTIONS.md`

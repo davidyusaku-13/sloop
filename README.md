@@ -147,11 +147,32 @@ and zones** page, which writes the lines for `sloop.yml`:
         loitering_time: 0   # seconds it must stay before it counts
 ```
 
+### Review
+
+Tracked objects are grouped into review items, as in Frigate. An
+**alert** is worth a look: by default a person or a car. Everything else
+is a **detection**. An item lasts while such objects keep showing up, and
+ends 40 seconds (alerts) or 30 seconds (detections) after the last one, so
+someone walking out and back in a moment later is one alert. The **Review**
+page lists them with a picture each; opening one plays the recording and
+marks it reviewed for you (each user has their own marks). To make only
+people at the door alerts:
+
+```yaml
+    review:
+      alerts:
+        labels: [person]
+        required_zones: [front_door]   # leave out to count anywhere
+      detections:
+        enabled: true                  # the rest, like a person on the path
+```
+
 Release packages include ONNX Runtime. In a source checkout, `start.ps1`
 offers to download it (184 MB, once), or run `sloop fetch`. The model (4 MB)
 downloads on first use. Without them Sloop runs as before, without object
 detection. The API lists tracked objects at `/api/cameras/{name}/objects`, and their
-snapshots at `/api/cameras/{name}/objects/{id}/snapshot.jpg`.
+snapshots at `/api/cameras/{name}/objects/{id}/snapshot.jpg`. Review items
+are at `/api/review`.
 
 ## Storage
 

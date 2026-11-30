@@ -1,6 +1,7 @@
 package config
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -320,5 +321,50 @@ cameras:
 `))
 	if err == nil || !strings.Contains(err.Error(), "zones need object detection") {
 		t.Errorf("zones without detection: %v", err)
+	}
+}
+
+func TestReview(t *testing.T) {
+	cfg, err := Parse([]byte(`
+cameras:
+  phone:
+    url: rtsp://10.0.0.2:8554/camera
+    zones:
+      door: {coordinates: '0,0,1,0,1,1'}
+  yard:
+    url: rtsp://10.0.0.3:8554/camera
+    review:
+      alerts:
+        labels: person
+        required_zones: door
+        cutoff_time: 20
+      detections:
+        enabled: false
+    zones:
+      door: {coordinates: '0,0,1,0,1,1'}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := cfg.Cameras["phone"].Review
+	if !r.Alerts.IsEnabled() || !slices.Equal(r.Alerts.Labels, []string{"person", "car"}) || r.Alerts.CutoffTime != 40 ||
+		!r.Detections.IsEnabled() || r.Detections.Labels != nil || r.Detections.CutoffTime != 30 {
+		t.Errorf("defaults = %+v", r)
+	}
+	r = cfg.Cameras["yard"].Review
+	if !slices.Equal(r.Alerts.Labels, []string{"person"}) || !slices.Equal(r.Alerts.RequiredZones, []string{"door"}) ||
+		r.Alerts.CutoffTime != 20 || r.Detections.IsEnabled() {
+		t.Errorf("yard = %+v", r)
+	}
+
+	for yaml, want := range map[string]string{
+		"alerts: {required_zones: porch}": `no zone "porch"`,
+		"detections: {labels: [unicorn]}": `unknown label "unicorn"`,
+		"alerts: {cutoff_time: -1}":       "cutoff_time must be at least 1",
+	} {
+		_, err := Parse([]byte("cameras:\n  phone:\n    url: rtsp://x\n    review:\n      " + yaml + "\n"))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("review %s: err = %v, want %q", yaml, err, want)
+		}
 	}
 }

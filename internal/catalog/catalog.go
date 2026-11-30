@@ -32,7 +32,7 @@ var errNewerSchema = errors.New("made by a newer version of Sloop")
 
 // schemaVersion is stored in SQLite's user_version. Bump it with a new entry
 // in migrations when the schema changes.
-const schemaVersion = 5
+const schemaVersion = 6
 
 var migrations = []string{
 	// 1: segments.
@@ -73,6 +73,28 @@ var migrations = []string{
 	CREATE UNIQUE INDEX objects_camera_id ON objects (camera, id);`,
 	// 5: the zones each tracked object entered, comma separated.
 	`ALTER TABLE objects ADD COLUMN zones TEXT NOT NULL DEFAULT '';`,
+	// 6: review items (alerts and detections), and who has reviewed them.
+	// end_ms is NULL while an item is in progress. objects, detections and
+	// zones are comma separated.
+	`CREATE TABLE reviews (
+		camera     TEXT    NOT NULL,
+		id         TEXT    NOT NULL,
+		severity   TEXT    NOT NULL,
+		start_ms   INTEGER NOT NULL,
+		end_ms     INTEGER,
+		objects    TEXT    NOT NULL DEFAULT '',
+		detections TEXT    NOT NULL DEFAULT '',
+		zones      TEXT    NOT NULL DEFAULT '',
+		thumb      INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY (camera, id)
+	) WITHOUT ROWID;
+	CREATE INDEX reviews_start ON reviews (start_ms);
+	CREATE TABLE reviewed (
+		user   TEXT NOT NULL,
+		camera TEXT NOT NULL,
+		id     TEXT NOT NULL,
+		PRIMARY KEY (user, camera, id)
+	) WITHOUT ROWID;`,
 }
 
 // Segment is one recorded file.
@@ -180,6 +202,10 @@ func open(path string, log *slog.Logger, bus *events.Bus) (*Catalog, error) {
 	db.SetMaxOpenConns(1)
 	c := &Catalog{db: db, log: log, bus: bus, now: time.Now}
 	if err := c.migrate(); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("recordings database %s: %w", path, err)
+	}
+	if err := c.closeOpenReviews(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("recordings database %s: %w", path, err)
 	}
@@ -563,9 +589,10 @@ func (c *Catalog) Motion(ctx context.Context, camera string, from, to time.Time,
 	return out, rows.Err()
 }
 
-// pruneMotion drops motion and object periods that ended before a camera's oldest
-// recording, since the video they point at is gone, and the objects'
-// snapshots under root. A camera with no recordings keeps its periods.
+// pruneMotion drops motion and object periods and review items that ended
+// before a camera's oldest recording, since the video they point at is gone,
+// and their snapshots and thumbnails under root. A camera with no recordings
+// keeps them.
 func (c *Catalog) pruneMotion(ctx context.Context, root string) error {
 	const before = ` WHERE end_ms < COALESCE((SELECT MIN(start_ms) FROM segments s WHERE s.camera = %[1]s.camera), 0)`
 	rows, err := c.db.QueryContext(ctx, "SELECT camera, id FROM objects"+fmt.Sprintf(before, "objects")+" AND snapshot")
@@ -583,10 +610,19 @@ func (c *Catalog) pruneMotion(ctx context.Context, root string) error {
 	if err := rows.Err(); err != nil {
 		return err // deleting the rows now would leave their snapshots behind
 	}
-	for _, table := range []string{"motion", "objects"} {
+	thumbs, err := c.oldReviewThumbs(ctx, root, fmt.Sprintf(before, "reviews"))
+	if err != nil {
+		return err
+	}
+	snapshots = append(snapshots, thumbs...)
+	for _, table := range []string{"motion", "objects", "reviews"} {
 		if _, err := c.db.ExecContext(ctx, "DELETE FROM "+table+fmt.Sprintf(before, table)); err != nil {
 			return err
 		}
+	}
+	if _, err := c.db.ExecContext(ctx, `DELETE FROM reviewed WHERE NOT EXISTS
+		(SELECT 1 FROM reviews r WHERE r.camera = reviewed.camera AND r.id = reviewed.id)`); err != nil {
+		return err
 	}
 	for _, p := range snapshots {
 		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {

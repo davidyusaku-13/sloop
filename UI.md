@@ -41,8 +41,8 @@ blue popovers come from a demo tool, Supademo, not from Frigate):
 
 | Part | Frigate | Sloop | Notes |
 |---|---|---|---|
-| Main navigation | Icon rail on the left: Live (with camera groups under it), Review, Explore, Export, Classification. Bottom: Settings menu (gear) and Account menu | ✅ sidebar with icons and words: Live, Events, Masks and zones; at the bottom disk space, Settings (Users, Delay test), theme, account, Log out | Frigate's rail has icons only; Review joins once it exists |
-| Phone navigation | Bottom tab bar: Live, Review, Explore, Export, Settings, and a warning icon for system notices ([mobile](docs/frigate-ui/mobile/live-grid-stills.jpg)) | ✅ bottom tab bar: Live, Events, Zones, More (a sheet with the sidebar's bottom part) | |
+| Main navigation | Icon rail on the left: Live (with camera groups under it), Review, Explore, Export, Classification. Bottom: Settings menu (gear) and Account menu | ✅ sidebar with icons and words: Live, Review, Events, Masks and zones; at the bottom disk space, Settings (Users, Delay test), theme, account, Log out | Frigate's rail has icons only |
+| Phone navigation | Bottom tab bar: Live, Review, Explore, Export, Settings, and a warning icon for system notices ([mobile](docs/frigate-ui/mobile/live-grid-stills.jpg)) | ✅ bottom tab bar: Live, Review, Events, Zones, More (a sheet with the sidebar's bottom part) | |
 | Status bar | Bottom bar on every page: CPU and GPU use, detector speed warnings ("Cpu is slow (75.5 ms)"), "3 system notices" | 🟡 disk space with a bar in the sidebar; a red banner on every page when the disk is nearly full | |
 | Gear menu | Settings, System metrics, System logs, Configuration editor, Appearance (dark/light/system, color theme), Languages, Documentation, Restart | 🟡 a Settings group in the sidebar: Users, Delay test, and System/Light/Dark | Six color themes: default, blue, green, red, nord, high contrast |
 | Account menu | Signed-in user and role, Set password, Log out | ✅ user and role in the sidebar (opens the Account page), Log out | |
@@ -77,16 +77,16 @@ blue popovers come from a demo tool, Supademo, not from Frigate):
 
 | Part | Frigate | Sloop | Notes |
 |---|---|---|---|
-| Alerts / Detections / Motion tabs | Toggle at the top left with counts ("Alerts · 2", "Detections · 8") | ❌ | Needs Review (next on the plan) |
-| Review cards | Grid of thumbnails: label icons top left, "10m ago" and the time at the bottom; a looping preview plays on hover | 🟡 the Events page and each camera's Events tab: snapshot with box, label, score, time, length | Sloop's are per tracked object; Frigate's group objects into review items |
-| Mark as reviewed | Per item, and "Mark these items as reviewed" below the list; "Show Reviewed" toggle | ❌ | |
-| Filters | All Cameras (with groups), Last 24 Hours / calendar, Filter (labels, zones, sub labels) | ❌ | [calendar](docs/frigate-ui/desktop/review-calendar.jpg), [cameras](docs/frigate-ui/desktop/review-cameras-filter.jpg) |
+| Alerts / Detections / Motion tabs | Toggle at the top left with counts ("Alerts · 2", "Detections · 8") | 🟡 `/review`: Alerts and Detections with counts of unreviewed items; no Motion tab | |
+| Review cards | Grid of thumbnails: label icons top left, "10m ago" and the time at the bottom; a looping preview plays on hover | ✅ a grid of thumbnails with label chips and "In progress", the time, "10 min ago" and length, the zones; clicking plays the recording and marks it reviewed. No hover preview | The Events page lists single tracked objects |
+| Mark as reviewed | Per item, and "Mark these items as reviewed" below the list; "Show Reviewed" toggle | ✅ per item (and undo), "Mark these as reviewed", "Show reviewed"; marks are per user | |
+| Filters | All Cameras (with groups), Last 24 Hours / calendar, Filter (labels, zones, sub labels) | 🟡 camera, and last 24 hours, 7 days or all; in the URL | [calendar](docs/frigate-ui/desktop/review-calendar.jpg), [cameras](docs/frigate-ui/desktop/review-cameras-filter.jpg) |
 | Calendar | Month view with a dot on days that have items | 🟡 recordings grouped by day in a list | |
 | Activity timeline | Vertical timeline on the right with marks where alerts and detections happened; scroll to move through time | ❌ | |
 | Recording view | Click an item: the camera's recording at that time, with Back, Live, cameras, date, filter, Actions (export, share) and Timeline / Events / Detail tabs; previews of the other cameras at the same moment along the bottom ([shot](docs/frigate-ui/desktop/review-item.jpg)) | 🟡 "Play recording" opens the MP4 at the moment in the browser's own player | |
 | Timeline scrubbing | Drag the timeline, zoom in and out, jump ±10 s, playback speed up to 8× | ❌ | |
 | Motion review | All cameras side by side with a shared playhead, "Motion only" to skip still parts ([shot](docs/frigate-ui/desktop/review-motion.jpg)) | ❌ | |
-| Phone layout | Count badges instead of tab names; the timeline stays on the right ([shot](docs/frigate-ui/mobile/review-alerts.jpg)) | — | |
+| Phone layout | Count badges instead of tab names; the timeline stays on the right ([shot](docs/frigate-ui/mobile/review-alerts.jpg)) | ✅ the same page in one column | |
 
 ## Explore
 

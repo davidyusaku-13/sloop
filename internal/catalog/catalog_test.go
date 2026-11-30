@@ -298,11 +298,14 @@ func TestSyncPrunesMotionOlderThanTheRecordings(t *testing.T) {
 func TestOpenMigratesASchemaOneDatabase(t *testing.T) {
 	c, root := newCatalog(t, nil)
 	// Turn it back into the schema 1 database the previous Sloop made.
-	if _, err := c.db.Exec("DROP TABLE motion; PRAGMA user_version = 1"); err != nil {
+	if _, err := c.db.Exec("DROP TABLE motion; DROP TABLE objects; DROP TABLE reviews; DROP TABLE reviewed; PRAGMA user_version = 1"); err != nil {
 		t.Fatal(err)
 	}
 	c.Close()
 	c, err := Open(filepath.Join(root, "sloop.db"), quiet, nil)
+	if broken, _ := filepath.Glob(filepath.Join(root, "sloop.db.broken-*")); len(broken) > 0 {
+		t.Fatalf("the database was replaced instead of migrated: %v", broken)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -386,7 +389,7 @@ func TestOpenMigratesSchemaThreeObjects(t *testing.T) {
 	c, root := newCatalog(t, nil)
 	// Turn it back into the schema 3 database the previous Sloop made, with
 	// one object period in it.
-	if _, err := c.db.Exec(`DROP TABLE objects;
+	if _, err := c.db.Exec(`DROP TABLE objects; DROP TABLE reviews; DROP TABLE reviewed;
 		CREATE TABLE objects (camera TEXT NOT NULL, label TEXT NOT NULL, start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL, score REAL NOT NULL);
 		PRAGMA user_version = 3`); err != nil {
 		t.Fatal(err)

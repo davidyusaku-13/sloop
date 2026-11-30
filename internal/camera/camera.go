@@ -19,6 +19,7 @@ import (
 	"github.com/davidyusaku-13/sloop/internal/events"
 	"github.com/davidyusaku-13/sloop/internal/live"
 	"github.com/davidyusaku-13/sloop/internal/motion"
+	"github.com/davidyusaku-13/sloop/internal/review"
 )
 
 const (
@@ -42,6 +43,9 @@ type Camera struct {
 	// Objects runs object detection while there's motion. It's nil when
 	// detection is off or unavailable. main sets it after New.
 	Objects *detect.Watcher
+	// Review groups the tracked objects into alerts and detections. It's
+	// set with Objects.
+	Review *review.Maintainer
 
 	log      *slog.Logger
 	bus      *events.Bus

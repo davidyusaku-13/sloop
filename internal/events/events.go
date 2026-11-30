@@ -34,6 +34,13 @@ const (
 	ObjectUpdate = "object.update"
 	ObjectEnd    = "object.end"
 
+	// ReviewStart, ReviewUpdate and ReviewEnd follow a review item (an
+	// alert or a detection) as it starts, changes and ends. They carry the
+	// item.
+	ReviewStart  = "review.start"
+	ReviewUpdate = "review.update"
+	ReviewEnd    = "review.end"
+
 	Login       = "auth.login"
 	LoginFailed = "auth.login_failed"
 	// UserChanged means a user's role or password changed, or the user was

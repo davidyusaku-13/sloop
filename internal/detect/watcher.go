@@ -112,6 +112,18 @@ type Seen struct {
 	Zones []string `json:"zones"`
 }
 
+// FrameObject is a confirmed tracked object on a checked frame, for OnFrame.
+type FrameObject struct {
+	ID    string
+	Label string
+	Start time.Time
+	// Zones are the zones it's in now.
+	Zones []string
+	// Detected is true when it was found on this frame, not only still
+	// tracked.
+	Detected bool
+}
+
 // Watcher runs object detection on a camera's preview while there's
 // motion, follows each object across frames, and publishes object.start
 // and object.end per object.
@@ -127,6 +139,11 @@ type Watcher struct {
 	// OnEnd, when set before Run, is called with each object that's gone
 	// before object.end is published, and for objects in view on shutdown.
 	OnEnd func(EndData)
+	// OnFrame, when set before Run, is called on Run's goroutine after each
+	// tick with the confirmed objects: after a checked frame, with the frame
+	// (JPEG), and after a tick with nothing new to check, with a nil frame
+	// and nothing detected. Review items are built from it.
+	OnFrame func(at time.Time, frame []byte, objs []FrameObject)
 
 	tracker *tracker // only Run's goroutine touches it
 
@@ -198,6 +215,25 @@ func (w *Watcher) observe(at time.Time, frame []byte, objs []Object) {
 	}
 	w.checkZones(at)
 	w.publishSeen()
+	w.frameDone(at, frame)
+}
+
+// frameDone passes the confirmed objects to OnFrame. Objects whose latest
+// detection is at count as detected.
+func (w *Watcher) frameDone(at time.Time, frame []byte) {
+	if w.OnFrame == nil {
+		return
+	}
+	var objs []FrameObject
+	for _, t := range w.tracker.objs {
+		if t.confirmed {
+			objs = append(objs, FrameObject{
+				ID: t.id, Label: t.label, Start: t.start, Zones: slices.Clone(t.zones.current),
+				Detected: frame != nil && t.last.Equal(at),
+			})
+		}
+	}
+	w.OnFrame(at, frame, objs)
 }
 
 // checkZones updates each confirmed object's zones for a checked frame, and
@@ -237,6 +273,7 @@ func (w *Watcher) expire(now time.Time) {
 		w.end(t, now)
 	}
 	w.publishSeen()
+	w.frameDone(now, nil)
 }
 
 func (w *Watcher) endAll(now time.Time) {

@@ -56,6 +56,33 @@ func SaveSnapshot(cameraDir, id string, jpeg []byte) error {
 	return os.WriteFile(p, jpeg, 0o644)
 }
 
+// ReviewThumbPath is where a review item's thumbnail is saved, next to the
+// snapshots.
+func ReviewThumbPath(cameraDir, id string) string {
+	return filepath.Join(cameraDir, "snapshots", "review-"+id+".jpg")
+}
+
+// SaveReviewThumb writes a review item's thumbnail. It changes while the
+// item is in progress, so it's written to a temporary file first and moved
+// into place: a browser never reads half of it.
+func SaveReviewThumb(cameraDir, id string, jpeg []byte) error {
+	p := ReviewThumbPath(cameraDir, id)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, jpeg, 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, p); err != nil {
+		// On Windows this fails while a browser is reading the old one; the
+		// next change writes it again.
+		os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
 // List returns the segments in dir, newest first.
 func List(dir string) ([]Segment, error) {
 	entries, err := os.ReadDir(dir)

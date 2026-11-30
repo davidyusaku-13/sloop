@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/davidyusaku-13/sloop/internal/config"
 )
@@ -41,5 +42,28 @@ func TestDetectZones(t *testing.T) {
 	}
 	if p := zones[1]; p.LoiterFrames != 20 || p.Inertia != 3 || len(p.Polygon) != 3 || p.Polygon[1].X != 1 || p.Objects[0] != "person" {
 		t.Errorf("path = %+v, want 4 s of loitering as 20 frames at 5 fps", p)
+	}
+}
+
+func TestReviewRules(t *testing.T) {
+	cfg, err := config.Parse([]byte(`
+cameras:
+  phone:
+    url: rtsp://x
+    review:
+      alerts: {required_zones: door, cutoff_time: 20}
+      detections: {enabled: false}
+    zones:
+      door: {coordinates: '0,0,1,0,1,1'}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := reviewRules(cfg.Cameras["phone"])
+	if !r.Alerts.Enabled || len(r.Alerts.Labels) != 2 || r.Alerts.RequiredZones[0] != "door" || r.Alerts.Cutoff != 20*time.Second {
+		t.Errorf("alerts = %+v", r.Alerts)
+	}
+	if r.Detections.Enabled || r.Detections.Labels != nil || r.Detections.Cutoff != 30*time.Second {
+		t.Errorf("detections = %+v, want off, every label, 30 s", r.Detections)
 	}
 }

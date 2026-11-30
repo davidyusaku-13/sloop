@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/davidyusaku-13/sloop/internal/auth"
@@ -22,6 +23,7 @@ import (
 	"github.com/davidyusaku-13/sloop/internal/detect"
 	"github.com/davidyusaku-13/sloop/internal/events"
 	"github.com/davidyusaku-13/sloop/internal/record"
+	"github.com/davidyusaku-13/sloop/internal/review"
 )
 
 //go:embed index.html
@@ -44,6 +46,9 @@ var cameraHTML []byte
 
 //go:embed events.html
 var eventsHTML []byte
+
+//go:embed review.html
+var reviewHTML []byte
 
 //go:embed cams.js
 var camsJS []byte
@@ -82,6 +87,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /latency", page(latencyHTML))
 	mux.HandleFunc("GET /masks", page(masksHTML))
 	mux.HandleFunc("GET /events", page(eventsHTML))
+	mux.HandleFunc("GET /review", page(reviewHTML))
 	mux.HandleFunc("GET /camera/{name}", s.cameraPage)
 	mux.HandleFunc("GET /style.css", asset("text/css; charset=utf-8", styleCSS))
 	mux.HandleFunc("GET /nav.js", asset("text/javascript; charset=utf-8", navJS))
@@ -92,6 +98,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/cameras/{name}/motion", s.listMotion)
 	mux.HandleFunc("GET /api/cameras/{name}/objects", s.listObjects)
 	mux.HandleFunc("GET /api/cameras/{name}/objects/{id}/snapshot.jpg", s.objectSnapshot)
+	mux.HandleFunc("GET /api/review", s.listReviews)
+	mux.HandleFunc("POST /api/review/reviewed", s.markReviewed)
+	mux.HandleFunc("GET /api/cameras/{name}/review/{id}/thumbnail.jpg", s.reviewThumb)
 	mux.HandleFunc("GET /api/storage", s.storage)
 	mux.HandleFunc("GET /api/me", s.me)
 	mux.HandleFunc("GET /api/ws", s.websocket)
@@ -455,4 +464,99 @@ func (s *Server) objectSnapshot(w http.ResponseWriter, r *http.Request) {
 	// Snapshots never change, so the browser may keep them.
 	w.Header().Set("Cache-Control", "private, max-age=86400")
 	http.ServeFile(w, r, record.SnapshotPath(c.RecordDir, id))
+}
+
+// listReviews returns review items, newest first, with whether the user
+// asking has reviewed each. Optional query parameters: cameras (comma
+// separated), severity (alert or detection), reviewed (true or false), from
+// and to (as for listRecordings, and an item in progress overlaps any time
+// after its start), and limit (default 500, at most 5000).
+func (s *Server) listReviews(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	from, err1 := parseTime(q.Get("from"))
+	to, err2 := parseTime(q.Get("to"))
+	limit, err3 := parseLimit(q.Get("limit"))
+	var err4 error
+	sev := review.Severity(q.Get("severity"))
+	if sev != "" && sev != review.Alert && sev != review.Detection {
+		err4 = fmt.Errorf("severity must be alert or detection: %q", sev)
+	}
+	var reviewed *bool
+	if v := q.Get("reviewed"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			err4 = errors.Join(err4, fmt.Errorf("reviewed must be true or false: %q", v))
+		}
+		reviewed = &b
+	}
+	if err := errors.Join(err1, err2, err3, err4); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	var cams []string
+	if v := q.Get("cameras"); v != "" {
+		cams = strings.Split(v, ",")
+	}
+	items, err := s.catalog.Reviews(r.Context(), catalog.ReviewQuery{
+		Cameras: cams, Severity: sev, From: from, To: to, User: auth.UserFrom(r.Context()), Reviewed: reviewed, Limit: limit,
+	})
+	if err != nil {
+		s.log.Error("list review items", "err", err)
+		http.Error(w, "cannot list review items", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, items)
+}
+
+// markReviewed marks review items as reviewed, or not, for the user asking.
+// The body is {"items": [{"camera": "phone", "id": "..."}], "reviewed": true};
+// reviewed defaults to true.
+func (s *Server) markReviewed(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Items    []catalog.ReviewRef `json:"items"`
+		Reviewed *bool               `json:"reviewed"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil {
+		jsonError(w, "the body must be JSON with an items list", http.StatusBadRequest)
+		return
+	}
+	if len(body.Items) == 0 || len(body.Items) > 5000 {
+		jsonError(w, "items must list 1 to 5000 review items", http.StatusBadRequest)
+		return
+	}
+	for _, it := range body.Items {
+		if _, ok := s.cameras[it.Camera]; !ok || !record.IsEventID(it.ID) {
+			jsonError(w, fmt.Sprintf("unknown review item %q on camera %q", it.ID, it.Camera), http.StatusBadRequest)
+			return
+		}
+	}
+	reviewed := body.Reviewed == nil || *body.Reviewed
+	if err := s.catalog.SetReviewed(r.Context(), auth.UserFrom(r.Context()), body.Items, reviewed); err != nil {
+		s.log.Error("mark review items", "err", err)
+		jsonError(w, "cannot save that", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// reviewThumb serves a review item's thumbnail. It changes while the item
+// is in progress, so the browser checks for a newer one each time.
+func (s *Server) reviewThumb(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.camera(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	if !record.IsEventID(id) {
+		http.Error(w, "invalid review id", http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Cache-Control", "private, no-cache")
+	http.ServeFile(w, r, record.ReviewThumbPath(c.RecordDir, id))
+}
+
+func jsonError(w http.ResponseWriter, msg string, code int) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(map[string]string{"error": msg})
 }
