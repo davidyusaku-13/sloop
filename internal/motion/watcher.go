@@ -57,10 +57,20 @@ type Watcher struct {
 	streak      int       // frames with motion in a row
 	streakStart time.Time // the first of them
 
-	mu     sync.Mutex
-	active bool
-	start  time.Time // first motion of the current period
-	last   time.Time // latest frame with motion
+	mu      sync.Mutex
+	active  bool
+	start   time.Time // first motion of the current period
+	last    time.Time // latest frame with motion
+	areas   []Area    // motion boxes in the latest checked frame
+	areasAt time.Time
+}
+
+// Areas returns the motion boxes found in the latest checked frame, and
+// that frame's time. Object detection runs around them.
+func (w *Watcher) Areas() ([]Area, time.Time) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.areas, w.areasAt
 }
 
 // confirmFrames is how many frames in a row must show motion before it
@@ -147,6 +157,18 @@ func luma(frame []byte) (gray []uint8, stride, w, h int, ok bool) {
 }
 
 func (w *Watcher) observe(at time.Time, boxes []Box, width, height int) {
+	areas := make([]Area, len(boxes))
+	for i, b := range boxes {
+		areas[i] = Area{
+			X: float64(b.X0) / float64(width),
+			Y: float64(b.Y0) / float64(height),
+			W: float64(b.X1-b.X0) / float64(width),
+			H: float64(b.Y1-b.Y0) / float64(height),
+		}
+	}
+	w.mu.Lock()
+	w.areas, w.areasAt = areas, at
+	w.mu.Unlock()
 	if len(boxes) == 0 {
 		w.streak = 0
 		w.expire(at)
@@ -172,15 +194,6 @@ func (w *Watcher) observe(at time.Time, boxes []Box, width, height int) {
 	w.last = at
 	w.mu.Unlock()
 	if started {
-		areas := make([]Area, len(boxes))
-		for i, b := range boxes {
-			areas[i] = Area{
-				X: float64(b.X0) / float64(width),
-				Y: float64(b.Y0) / float64(height),
-				W: float64(b.X1-b.X0) / float64(width),
-				H: float64(b.Y1-b.Y0) / float64(height),
-			}
-		}
 		w.log.Info("motion started", "areas", len(areas))
 		w.bus.Publish(events.Event{Type: events.MotionStart, Camera: w.camera, Time: at, Data: StartData{Areas: areas}})
 	}

@@ -75,6 +75,51 @@ func (m *Model) Detect(img image.Image, minScore float64) ([]Object, error) {
 	return m.decode(out, scale, float64(b.Dx()), float64(b.Dy()), max(minScore, candidateScore)), nil
 }
 
+// DetectRegions runs the model on each region of img, a crop of the frame
+// in pixels, and merges what they find. Boxes are in shares of the frame.
+func (m *Model) DetectRegions(img image.Image, regions []rect, minScore float64) ([]Object, error) {
+	b := img.Bounds()
+	sub, ok := img.(interface {
+		SubImage(image.Rectangle) image.Image
+	})
+	if !ok {
+		return m.Detect(img, minScore)
+	}
+	fw, fh := b.Dx(), b.Dy()
+	if coversFrame(regions, fw, fh) {
+		return m.Detect(img, minScore)
+	}
+	var dets []regionDetection
+	for _, r := range regions {
+		// A region can be taller than the frame; the model sees the part
+		// inside it, letterboxed.
+		crop := rect{max(r.x0, 0), max(r.y0, 0), min(r.x1, fw), min(r.y1, fh)}
+		if crop.w() < 1 || crop.h() < 1 {
+			continue
+		}
+		objs, err := m.Detect(sub.SubImage(image.Rect(b.Min.X+crop.x0, b.Min.Y+crop.y0, b.Min.X+crop.x1, b.Min.Y+crop.y1)), minScore)
+		if err != nil {
+			return nil, err
+		}
+		cw, ch := float64(crop.w()), float64(crop.h())
+		for _, o := range objs {
+			dets = append(dets, regionDetection{label: o.Label, score: o.Score, region: crop, box: rect{
+				x0: crop.x0 + int(o.X*cw), y0: crop.y0 + int(o.Y*ch),
+				x1: crop.x0 + int((o.X+o.W)*cw), y1: crop.y0 + int((o.Y+o.H)*ch),
+			}})
+		}
+	}
+	var out []Object
+	for _, d := range reduceDetections(fw, fh, dets) {
+		out = append(out, Object{
+			Label: d.label, Score: d.score,
+			X: float64(d.box.x0) / float64(fw), Y: float64(d.box.y0) / float64(fh),
+			W: float64(d.box.w()) / float64(fw), H: float64(d.box.h()) / float64(fh),
+		})
+	}
+	return out, nil
+}
+
 // letterbox scales img to fit the model's square input, keeping its shape,
 // at the top left on padValue gray, as planar BGR with values 0 to 255. It
 // returns the scale used.

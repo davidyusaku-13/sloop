@@ -66,10 +66,21 @@ func (s Settings) lowestScore() float64 {
 }
 
 // MotionSource tells the watcher when there's motion, which is when
-// detection runs.
+// detection runs, and where: detection runs around the latest motion boxes.
 type MotionSource interface {
 	Active() (bool, time.Time)
+	// Areas returns the motion boxes in the latest checked frame, and its
+	// time.
+	Areas() ([]Area, time.Time)
 }
+
+// Area is a box in shares of the frame (0 to 1).
+type Area struct{ X, Y, W, H float64 }
+
+// motionMaxAge is how far apart a frame and the motion boxes used for it
+// may be. The motion watcher checks frames as often as this one, so its
+// latest boxes are from this frame or the one before.
+const motionMaxAge = time.Second
 
 // StartData is the Data of an object.start event.
 type StartData struct {
@@ -182,12 +193,20 @@ func (w *Watcher) Run(ctx context.Context) {
 				w.expire(now)
 				continue
 			}
-			frameAt = at
 			img, err := jpeg.Decode(bytes.NewReader(frame))
 			if err != nil {
+				frameAt = at
 				continue
 			}
-			objs, err := w.model.Detect(img, w.s.lowestScore())
+			regions := w.regions(img.Bounds().Dx(), img.Bounds().Dy(), at)
+			frameAt = at
+			if len(regions) == 0 {
+				// Nothing to look around: like Frigate, the frame isn't
+				// checked, and objects only age.
+				w.expire(now)
+				continue
+			}
+			objs, err := w.model.DetectRegions(img, regions, w.s.lowestScore())
 			if err != nil {
 				w.log.Error("object detection failed", "err", err)
 				continue
@@ -195,6 +214,24 @@ func (w *Watcher) Run(ctx context.Context) {
 			w.observe(at, frame, objs)
 		}
 	}
+}
+
+// regions are the parts of a fw×fh frame taken at at to run detection on:
+// around the tracked objects, and around motion that isn't near one.
+func (w *Watcher) regions(fw, fh int, at time.Time) []rect {
+	px := func(x, y, bw, bh float64) rect {
+		return rect{int(x * float64(fw)), int(y * float64(fh)), int((x + bw) * float64(fw)), int((y + bh) * float64(fh))}
+	}
+	var objects, moving []rect
+	for _, t := range w.tracker.objs {
+		objects = append(objects, px(t.box.X, t.box.Y, t.box.W, t.box.H))
+	}
+	if areas, areasAt := w.motion.Areas(); areasAt.Sub(at).Abs() <= motionMaxAge {
+		for _, a := range areas {
+			moving = append(moving, px(a.X, a.Y, a.W, a.H))
+		}
+	}
+	return regionsFor(fw, fh, minRegionSize(w.model.Size), objects, moving)
 }
 
 // observe updates the tracked objects with one frame's detections.

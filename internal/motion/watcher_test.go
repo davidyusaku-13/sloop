@@ -143,3 +143,18 @@ func TestWatcherIgnoresLoneMotionFrames(t *testing.T) {
 		t.Fatalf("period %v to %v, want 20 s to 20.2 s", end.Start.Sub(t0), end.End.Sub(t0))
 	}
 }
+
+func TestAreasAreTheLatestFramesBoxes(t *testing.T) {
+	w := NewWatcher("phone", config.Motion{OffDelay: 30}, nil, events.NewBus(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	t0 := time.Now()
+	// Even a lone frame's boxes are given: object detection looks there.
+	w.observe(t0, []Box{{X0: 64, Y0: 36, X1: 128, Y1: 108}}, 640, 360)
+	areas, at := w.Areas()
+	if !at.Equal(t0) || len(areas) != 1 || areas[0] != (Area{X: 0.1, Y: 0.1, W: 0.1, H: 0.2}) {
+		t.Fatalf("Areas = %v at %v", areas, at)
+	}
+	w.observe(t0.Add(time.Second), nil, 640, 360)
+	if areas, at := w.Areas(); len(areas) != 0 || !at.Equal(t0.Add(time.Second)) {
+		t.Errorf("after a still frame: %v at %v, want none", areas, at)
+	}
+}

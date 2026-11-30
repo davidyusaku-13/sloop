@@ -174,7 +174,7 @@ func run(configPath string, log *slog.Logger) error {
 					FPS: d.FPS, Objects: d.Objects, MinScore: d.MinScore,
 					OffDelay: time.Duration(d.OffDelay) * time.Second, Filters: filters,
 					Zones: detectZones(cc),
-				}, cam.Live, cam.Motion, model, bus, log)
+				}, cam.Live, motionAreas{cam.Motion}, model, bus, log)
 				recordDir := cam.RecordDir
 				cam.Objects.OnEnd = func(p detect.EndData) {
 					saved := false
@@ -431,4 +431,16 @@ func eventRetention(cfg *config.Config) map[string]catalog.EventRetention {
 		}
 	}
 	return out
+}
+
+// motionAreas lets object detection read a camera's motion boxes.
+type motionAreas struct{ *motion.Watcher }
+
+func (m motionAreas) Areas() ([]detect.Area, time.Time) {
+	areas, at := m.Watcher.Areas()
+	out := make([]detect.Area, len(areas))
+	for i, a := range areas {
+		out[i] = detect.Area{X: a.X, Y: a.Y, W: a.W, H: a.H}
+	}
+	return out, at
 }

@@ -109,6 +109,11 @@ While there's motion, Sloop checks the live preview for objects with
 YOLOX-Nano (Apache-2.0) through Microsoft's ONNX Runtime, about 8 ms a frame
 on a CPU. By default it reports people; list more labels under
 `detect: objects:` per camera (COCO names like `car`, `dog`, `cell_phone`).
+As in Frigate, the model looks at square regions around the motion and the
+objects it's following, not the whole frame, so a person far away fills more
+of what it sees: in a test, people 55 to 66 pixels tall were found in a
+region and missed in the whole frame. When a region would be as tall as the
+frame, for someone close to the camera, it checks the whole frame instead.
 The camera's tile on the Live page shows what's in view, and recordings
 are tagged with it.
 

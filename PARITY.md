@@ -28,7 +28,7 @@ UI ([UI.md](UI.md)).
 |---|---|---|
 | Camera input | 🟡 | Next / Later |
 | Motion detection | ✅ | |
-| Object detection | 🟡 | Next (regions) |
+| Object detection | 🟡 | Later (accelerators, region grid) |
 | Object tracking, zones, masks | 🟡 | Next / Later |
 | Recording | 🟡 | Later (export, substreams) |
 | Review (alerts and detections) | 🟡 | Next (timeline) |
@@ -89,7 +89,8 @@ Frigate: [frigate/object_detection](FUNCTIONS.md#frigateobject_detection) (24),
 
 | Feature | Frigate | Sloop | Plan |
 |---|---|---|---|
-| Run detection only on areas with motion | ✅ | 🟡 (only while there's motion, on the whole preview frame; no regions yet) | Next |
+| Run detection only on areas with motion | ✅ | ✅ (regions around tracked objects and motion, ported from Frigate; when a region is as tall as the 640 px preview, the whole frame is checked instead) | |
+| Region grid: learn object sizes per part of the frame, scan busy regions at startup | ✅ | ❌ | Later |
 | CPU detector | ✅ (TFLite) | ✅ (YOLOX-Nano through ONNX Runtime, loaded without cgo) | |
 | GPU and accelerator detectors | ✅ (14 plugins: OpenVINO, TensorRT, Coral, ONNX, ROCm, Hailo, RKNN, more) | ❌ | Later (ONNX Runtime with DirectML and CUDA covers most) |
 | Pick models and label maps | ✅ | ❌ | Next |
@@ -328,8 +329,8 @@ real or fake.
    ~~Then: keep only segments with motion.~~ Done (`continuous_days`).
 2. ~~**Storage safety:** delete the oldest recordings when the disk is nearly
    full, and retain per camera.~~ Done.
-3. ~~**Object detection on CPU:** ONNX model~~, done (YOLOX-Nano). Left:
-   run it only on the regions with motion.
+3. ~~**Object detection on CPU:** ONNX model, run only where motion is.~~
+   Done (YOLOX-Nano, with regions).
 4. ~~**Tracking and events:** follow objects, and save events with snapshots.~~
    Done.
 5. ~~**Review UI:** alerts and detections~~, done. Left: timeline playback.
