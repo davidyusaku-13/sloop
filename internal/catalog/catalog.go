@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite" // pure-Go SQLite driver, so builds need no C compiler
@@ -167,6 +168,9 @@ type Catalog struct {
 	log *slog.Logger
 	bus *events.Bus
 	now func() time.Time
+
+	retentionMu sync.Mutex
+	retention   map[string]EventRetention
 }
 
 // Open opens (or creates) the catalog database at path. If the file exists
@@ -609,6 +613,9 @@ func (c *Catalog) pruneMotion(ctx context.Context, root string) error {
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return err // deleting the rows now would leave their snapshots behind
+	}
+	if err := c.expireReviews(ctx, root); err != nil {
+		return err
 	}
 	thumbs, err := c.oldReviewThumbs(ctx, root, fmt.Sprintf(before, "reviews"))
 	if err != nil {

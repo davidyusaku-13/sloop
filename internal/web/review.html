@@ -114,7 +114,7 @@ function card(it) {
     el("span", { className: "meta", textContent: `${ago(start)}, ${lasted(it)}` }),
   );
   if (it.zones.length) info.append(el("span", { textContent: "In " + it.zones.map((z) => Sloop.zoneName(it.camera, z)).join(", ") }));
-  if (!href) info.append(el("span", { className: "hint", textContent: "Recording not ready yet" }));
+  if (!href) info.append(el("span", { className: "hint", textContent: Sloop.missingRecording(it.end) }));
   const toggle = el("button", { type: "button", className: "mark", textContent: it.reviewed ? "Mark as not reviewed" : "Mark as reviewed" });
   toggle.addEventListener("click", () => mark([it], !it.reviewed));
   info.append(toggle);

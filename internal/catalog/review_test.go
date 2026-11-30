@@ -157,3 +157,111 @@ func TestSyncPrunesOldReviews(t *testing.T) {
 		t.Errorf("%d reviewed marks left, want 1", marks)
 	}
 }
+
+func TestEventSegments(t *testing.T) {
+	c, root := newCatalog(t, nil)
+	now := base.Add(10 * 24 * time.Hour)
+	c.now = func() time.Time { return now }
+	// Ten one-minute segments from base.
+	var files []string
+	for i := range 10 {
+		start := base.Add(time.Duration(i) * segLen)
+		files = append(files, filepath.Base(segment(t, root, "phone", start, start.Add(segLen), 10)))
+	}
+	c.Sync(ctx, root, minute(segLen))
+	at := func(min, sec int) time.Time {
+		return base.Add(time.Duration(min)*segLen + time.Duration(sec)*time.Second)
+	}
+	ptr := func(t time.Time) *time.Time { return &t }
+	// An alert inside segment 1 that ends 2 s before segment 2: post-capture
+	// reaches into 2. An alert 3 s into segment 4: pre-capture reaches into 3.
+	c.SaveReview(ctx, reviewItem("20261128-235910-000001", "phone", review.Alert, at(1, 10), ptr(at(1, 58))), false)
+	c.SaveReview(ctx, reviewItem("20261129-000203-000002", "phone", review.Alert, at(4, 3), ptr(at(4, 30))), false)
+	// A detection in segment 6, without motion or objects there.
+	c.SaveReview(ctx, reviewItem("20261129-000410-000003", "phone", review.Detection, at(6, 10), ptr(at(6, 20))), false)
+	// A detection in progress from segment 8.
+	c.SaveReview(ctx, reviewItem("20261129-000610-000004", "phone", review.Detection, at(8, 10), nil), false)
+	c.AddMotion(ctx, "phone", Period{Start: at(1, 0), End: at(4, 59)})
+
+	keep := EventKeep{PreCapture: 5 * time.Second, PostCapture: 5 * time.Second, Days: 30, Mode: "motion"}
+	c.SetEventRetention(map[string]EventRetention{"phone": {Alerts: keep, Detections: keep}})
+	got, err := c.EventSegments(ctx, "phone", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := func(idx ...int) map[string]bool {
+		m := map[string]bool{}
+		for _, i := range idx {
+			m[files[i]] = true
+		}
+		return m
+	}
+	same := func(a, b map[string]bool) bool {
+		if len(a) != len(b) {
+			return false
+		}
+		for k := range a {
+			if !b[k] {
+				return false
+			}
+		}
+		return true
+	}
+	// Mode motion: 1 to 4 have motion; 6 has none, so its detection keeps
+	// nothing; 8 onwards is in progress but without motion.
+	if want := names(1, 2, 3, 4); !same(got, want) {
+		t.Errorf("mode motion: %v, want %v", got, want)
+	}
+
+	all := keep
+	all.Mode = "all"
+	c.SetEventRetention(map[string]EventRetention{"phone": {Alerts: keep, Detections: all}})
+	if got, _ := c.EventSegments(ctx, "phone", now); !same(got, names(1, 2, 3, 4, 6, 8, 9)) {
+		t.Errorf("detections mode all: %v", got)
+	}
+	if got, _ := c.EventSegments(ctx, "phone", at(5, 0)); !same(got, names(1, 2, 3, 4)) {
+		t.Errorf("only segments before 00:03: %v", got)
+	}
+
+	// No pre- or post-capture: segments 2 and 3 aren't reached.
+	tight := EventKeep{Days: 30, Mode: "all"}
+	c.SetEventRetention(map[string]EventRetention{"phone": {Alerts: tight, Detections: tight}})
+	if got, _ := c.EventSegments(ctx, "phone", now); !same(got, names(1, 4, 6, 8, 9)) {
+		t.Errorf("no pre- or post-capture: %v", got)
+	}
+
+	// Alerts kept 5 days have expired 10 days on; the one in progress hasn't.
+	short := EventKeep{Days: 5, Mode: "all"}
+	c.SetEventRetention(map[string]EventRetention{"phone": {Alerts: short, Detections: short}})
+	if got, _ := c.EventSegments(ctx, "phone", now); !same(got, names(8, 9)) {
+		t.Errorf("expired: %v, want only the item in progress", got)
+	}
+	if got, _ := c.EventSegments(ctx, "yard", now); got != nil {
+		t.Errorf("a camera without event retention: %v, want nil", got)
+	}
+}
+
+func TestSyncExpiresReviewsAfterTheirDays(t *testing.T) {
+	c, root := newCatalog(t, nil)
+	now := base.Add(10 * 24 * time.Hour)
+	c.now = func() time.Time { return now }
+	segment(t, root, "phone", base.Add(-30*24*time.Hour), base.Add(-30*24*time.Hour+segLen), 10) // an old segment, so pruning by it keeps everything
+	camDir := filepath.Join(root, "phone")
+	ptr := func(t time.Time) *time.Time { return &t }
+	oldAlert, newAlert, oldDet := "20261128-235800-000001", "20261206-235800-000002", "20261202-235800-000003"
+	c.SaveReview(ctx, reviewItem(oldAlert, "phone", review.Alert, base, ptr(base.Add(time.Minute))), true)                           // 10 days old
+	c.SaveReview(ctx, reviewItem(newAlert, "phone", review.Alert, now.Add(-time.Hour), ptr(now)), true)                              // fresh
+	c.SaveReview(ctx, reviewItem(oldDet, "phone", review.Detection, now.Add(-4*24*time.Hour), ptr(now.Add(-4*24*time.Hour))), false) // 4 days old
+	record.SaveReviewThumb(camDir, oldAlert, []byte{0xFF})
+	c.SetEventRetention(map[string]EventRetention{"phone": {Alerts: EventKeep{Days: 7}, Detections: EventKeep{Days: 3}}})
+	if _, err := c.Sync(ctx, root, minute(segLen)); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := c.Reviews(ctx, ReviewQuery{})
+	if len(got) != 1 || got[0].ID != newAlert {
+		t.Errorf("reviews = %+v, want only the fresh alert", got)
+	}
+	if _, err := os.Stat(record.ReviewThumbPath(camDir, oldAlert)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the expired alert's thumbnail is still there: %v", err)
+	}
+}

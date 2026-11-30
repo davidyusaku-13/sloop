@@ -368,6 +368,27 @@ type Record struct {
 	RetainDays *int `yaml:"retain_days"`
 	// ContinuousDays overrides storage.continuous_days for this camera.
 	ContinuousDays *float64 `yaml:"continuous_days"`
+	// Alerts and Detections keep the recordings around review items longer
+	// than retain_days, in Frigate's format.
+	Alerts     EventRecord `yaml:"alerts"`
+	Detections EventRecord `yaml:"detections"`
+}
+
+// EventRecord is how long the recordings around one kind of review item
+// (alerts or detections) are kept. Defaults are Frigate's: 5 seconds before
+// and after, for 10 days, segments with motion only.
+type EventRecord struct {
+	// PreCapture and PostCapture widen the item by this many seconds.
+	PreCapture  *int `yaml:"pre_capture"`
+	PostCapture *int `yaml:"post_capture"`
+	Retain      struct {
+		// Days to keep the item and its recordings; 0 keeps them only
+		// while it's in progress.
+		Days *float64 `yaml:"days"`
+		// Mode is which of its segments are kept: all, motion (with motion
+		// or objects), or active_objects (with objects).
+		Mode string `yaml:"mode"`
+	} `yaml:"retain"`
 }
 
 type Live struct {
@@ -478,6 +499,23 @@ func (c *Config) applyDefaults() {
 				z.Inertia = 3 // Frigate's default
 			}
 		}
+		for _, e := range []*EventRecord{&cam.Record.Alerts, &cam.Record.Detections} {
+			if e.PreCapture == nil {
+				e.PreCapture = new(int)
+				*e.PreCapture = 5
+			}
+			if e.PostCapture == nil {
+				e.PostCapture = new(int)
+				*e.PostCapture = 5
+			}
+			if e.Retain.Days == nil {
+				e.Retain.Days = new(float64)
+				*e.Retain.Days = 10
+			}
+			if e.Retain.Mode == "" {
+				e.Retain.Mode = "motion"
+			}
+		}
 		r := &cam.Review
 		if r.Alerts.Labels == nil {
 			r.Alerts.Labels = []string{"person", "car"}
@@ -538,6 +576,19 @@ func (c *Config) validate() error {
 		}
 		if cont, retain := c.continuousDays(cam), c.retainDays(cam); cont > 0 && retain > 0 && cont > float64(retain) {
 			errs = append(errs, fmt.Errorf("camera %q: continuous_days (%g) is longer than retain_days (%d), so it would never apply", cam.Name, cont, retain))
+		}
+		for i, e := range []EventRecord{cam.Record.Alerts, cam.Record.Detections} {
+			at := fmt.Sprintf("camera %q: record.%s", cam.Name, []string{"alerts", "detections"}[i])
+			switch {
+			case *e.PreCapture < 0 || *e.PreCapture > 60:
+				errs = append(errs, fmt.Errorf("%s.pre_capture must be between 0 and 60 seconds", at))
+			case *e.PostCapture < 0 || *e.PostCapture > 300:
+				errs = append(errs, fmt.Errorf("%s.post_capture must be between 0 and 300 seconds", at))
+			case *e.Retain.Days < 0:
+				errs = append(errs, fmt.Errorf("%s.retain.days must be 0 or more", at))
+			case !slices.Contains([]string{"all", "motion", "active_objects"}, e.Retain.Mode):
+				errs = append(errs, fmt.Errorf("%s.retain.mode must be all, motion or active_objects, not %q", at, e.Retain.Mode))
+			}
 		}
 		if cam.Record.SegmentSeconds < 5 {
 			errs = append(errs, fmt.Errorf("camera %q: record.segment_seconds must be at least 5", cam.Name))

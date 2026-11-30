@@ -30,7 +30,7 @@ UI ([UI.md](UI.md)).
 | Motion detection | ✅ | |
 | Object detection | 🟡 | Next (regions) |
 | Object tracking, zones, masks | 🟡 | Next / Later |
-| Recording | 🟡 | Next |
+| Recording | 🟡 | Later (export, substreams) |
 | Review (alerts and detections) | 🟡 | Next (timeline) |
 | Snapshots and thumbnails | 🟡 | Next |
 | Live view | 🟡 | Later |
@@ -121,8 +121,8 @@ Frigate: [frigate/record](FUNCTIONS.md#frigaterecord) (66), `storage.py` in
 | Record audio | ✅ | ✅ (optional) | |
 | Delete recordings after N days | ✅ (per camera) | ✅ (global, with per-camera overrides) | |
 | Keep only segments with motion or objects | ✅ (`record.continuous.days` and `record.motion.days`) | 🟡 (motion: `continuous_days` next to `retain_days`; objects need object detection) | |
-| Longer retention for alerts and detections | ✅ | ❌ | Next |
-| Pre-capture and post-capture around events | ✅ | ❌ | Next |
+| Longer retention for alerts and detections | ✅ | ✅ (`record.alerts.retain` and `record.detections.retain`: `days`, `mode` all, motion or active_objects; review items expire after the same days) | |
+| Pre-capture and post-capture around events | ✅ | ✅ (`pre_capture`, `post_capture`, 5 s by default; Sloop keeps whole segments, 60 s by default, where Frigate's are 10 s) | |
 | Delete oldest recordings when the disk is nearly full | ✅ | ✅ (`min_free_gb`, checked every minute) | |
 | Cap the total size of recordings | ❌ | ➕ (`max_size_gb`) | |
 | Recordings database | ✅ (SQLite) | ✅ (SQLite index of segments, rebuilt from the files when missing) | |

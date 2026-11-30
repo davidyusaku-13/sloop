@@ -3,7 +3,11 @@ package catalog
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"maps"
+	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -185,4 +189,141 @@ func (c *Catalog) oldReviewThumbs(ctx context.Context, root, where string) ([]st
 		}
 	}
 	return out, rows.Err()
+}
+
+// EventKeep is how long the recordings around one severity's review items
+// are kept, like Frigate's record.alerts and record.detections.
+type EventKeep struct {
+	// PreCapture and PostCapture widen each item.
+	PreCapture, PostCapture time.Duration
+	// Days to keep items, and the recordings they keep, after they end.
+	Days float64
+	// Mode is which overlapping segments are kept: "all", "motion" (with
+	// motion or objects) or "active_objects" (with objects).
+	Mode string
+}
+
+// EventRetention is a camera's EventKeep for alerts and for detections.
+type EventRetention struct{ Alerts, Detections EventKeep }
+
+// SetEventRetention sets the cameras whose review items keep recordings and
+// expire after their days. Cameras not in it keep neither.
+func (c *Catalog) SetEventRetention(r map[string]EventRetention) {
+	c.retentionMu.Lock()
+	defer c.retentionMu.Unlock()
+	c.retention = r
+}
+
+func (c *Catalog) eventRetention(camera string) (EventRetention, bool) {
+	c.retentionMu.Lock()
+	defer c.retentionMu.Unlock()
+	r, ok := c.retention[camera]
+	return r, ok
+}
+
+// segment activity, for EventKeep.Mode.
+const (
+	segHasMotion = `EXISTS (SELECT 1 FROM motion m WHERE m.camera = s.camera AND m.start_ms < s.end_ms AND m.end_ms >= s.start_ms)`
+	segHasObject = `EXISTS (SELECT 1 FROM objects o WHERE o.camera = s.camera AND o.start_ms < s.end_ms AND o.end_ms >= s.start_ms)`
+)
+
+// keepsClause is the SQL condition for a review item r of severity sev
+// keeping segment s, with its four numbers as arguments.
+func keepsClause(sev review.Severity, k EventKeep, now time.Time) (string, []any) {
+	mode := "1"
+	switch k.Mode {
+	case "motion":
+		mode = "(" + segHasMotion + " OR " + segHasObject + ")"
+	case "active_objects":
+		mode = segHasObject
+	}
+	expires := now.Add(-time.Duration(k.Days * float64(24*time.Hour)))
+	return `(r.severity = ? AND r.start_ms - ? <= s.end_ms
+		AND (r.end_ms IS NULL OR (r.end_ms + ? >= s.start_ms AND r.end_ms >= ?)) AND ` + mode + `)`,
+		[]any{string(sev), k.PreCapture.Milliseconds(), k.PostCapture.Milliseconds(), expires.UnixMilli()}
+}
+
+// EventSegments returns the files of a camera's segments that started
+// before before and that its alerts and detections keep: segments that
+// overlap an item, widened by its pre- and post-capture, that hasn't
+// expired, and that its mode keeps. An item in progress keeps everything
+// from its start. A camera without event retention gets nil.
+func (c *Catalog) EventSegments(ctx context.Context, camera string, before time.Time) (map[string]bool, error) {
+	ret, ok := c.eventRetention(camera)
+	if !ok {
+		return nil, nil
+	}
+	now := c.now()
+	alerts, aArgs := keepsClause(review.Alert, ret.Alerts, now)
+	detections, dArgs := keepsClause(review.Detection, ret.Detections, now)
+	q := `SELECT s.file FROM segments s WHERE s.camera = ? AND s.start_ms < ? AND EXISTS (
+		SELECT 1 FROM reviews r WHERE r.camera = s.camera AND (` + alerts + ` OR ` + detections + `))`
+	args := append([]any{camera, before.UnixMilli()}, append(aArgs, dArgs...)...)
+	rows, err := c.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var file string
+		if err := rows.Scan(&file); err != nil {
+			return nil, err
+		}
+		out[file] = true
+	}
+	return out, rows.Err()
+}
+
+// expiredReviews is the WHERE clause, with its arguments, for the review
+// items past their retain days, on the cameras with event retention.
+func (c *Catalog) expiredReviews() (string, []any) {
+	c.retentionMu.Lock()
+	defer c.retentionMu.Unlock()
+	if len(c.retention) == 0 {
+		return "", nil
+	}
+	now := c.now()
+	days := func(k EventKeep) int64 { return now.Add(-time.Duration(k.Days * float64(24*time.Hour))).UnixMilli() }
+	var parts []string
+	var args []any
+	for _, cam := range slices.Sorted(maps.Keys(c.retention)) {
+		r := c.retention[cam]
+		parts = append(parts, "(camera = ? AND ((severity = 'alert' AND end_ms < ?) OR (severity = 'detection' AND end_ms < ?)))")
+		args = append(args, cam, days(r.Alerts), days(r.Detections))
+	}
+	return " WHERE end_ms IS NOT NULL AND (" + strings.Join(parts, " OR ") + ")", args
+}
+
+// expireReviews deletes the review items past their retain days, with
+// their thumbnails under root and their reviewed marks.
+func (c *Catalog) expireReviews(ctx context.Context, root string) error {
+	where, args := c.expiredReviews()
+	if where == "" {
+		return nil
+	}
+	rows, err := c.db.QueryContext(ctx, "SELECT camera, id FROM reviews"+where+" AND thumb", args...)
+	if err != nil {
+		return err
+	}
+	var thumbs []string
+	for rows.Next() {
+		var cam, id string
+		if rows.Scan(&cam, &id) == nil && record.IsEventID(id) {
+			thumbs = append(thumbs, record.ReviewThumbPath(filepath.Join(root, cam), id))
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if _, err := c.db.ExecContext(ctx, "DELETE FROM reviews"+where, args...); err != nil {
+		return err
+	}
+	for _, p := range thumbs {
+		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+			c.log.Warn("deleting an old review thumbnail failed", "file", p, "err", err)
+		}
+	}
+	return nil
 }

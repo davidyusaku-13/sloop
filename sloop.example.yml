@@ -47,6 +47,17 @@ cameras:
       audio: false
       # Uncomment to keep this camera's recordings longer or shorter.
       # retain_days: 7
+      # Recordings of alerts and detections stay longer than retain_days,
+      # with a few seconds before and after. These are the defaults.
+      # alerts:
+      #   pre_capture: 5
+      #   post_capture: 5
+      #   retain:
+      #     days: 10
+      #     mode: motion   # all, motion, or active_objects
+      # detections:
+      #   retain:
+      #     days: 10
     live:
       # The live preview in the browser. 15 keeps the delay low; lower values
       # use less CPU.

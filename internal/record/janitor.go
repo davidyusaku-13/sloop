@@ -33,6 +33,11 @@ type Policy struct {
 	// [from, to]. It's needed when ContinuousDays is set. When it fails,
 	// nothing is deleted for lack of motion in that pass.
 	MotionPeriods func(camera string, from, to time.Time) ([]Period, error)
+	// EventSegments returns the names of a camera's segments, among those
+	// that started before before, that its alerts and detections keep past
+	// RetainDays and ContinuousDays. Nil, or a nil result, keeps none. When
+	// it fails, nothing is deleted by age in that pass.
+	EventSegments func(camera string, before time.Time) (map[string]bool, error)
 }
 
 // Period is a span of time with motion.
@@ -129,11 +134,17 @@ func (j *Janitor) RunOnce(now time.Time) error {
 	for camera, files := range byCamera {
 		keep := files[len(files)-1:]
 		older := files[:len(files)-1]
+		events, ok := j.eventSegments(camera, older, now)
+		if !ok {
+			byCamera[camera] = files
+			deletable = append(deletable, older...)
+			continue
+		}
 		if days := j.retainDays(camera); days > 0 {
 			cutoff := now.Add(-time.Duration(days) * day)
 			var kept []segmentFile
 			for _, f := range older {
-				if f.mod.Before(cutoff) && j.remove(f) {
+				if f.mod.Before(cutoff) && !events[filepath.Base(f.path)] && j.remove(f) {
 					removed = append(removed, f.ref())
 					continue
 				}
@@ -141,7 +152,7 @@ func (j *Janitor) RunOnce(now time.Time) error {
 			}
 			older = kept
 		}
-		older = j.dropMotionless(camera, older, now, &removed)
+		older = j.dropMotionless(camera, older, now, events, &removed)
 		byCamera[camera] = append(older, keep...)
 		deletable = append(deletable, older...)
 	}
@@ -258,7 +269,35 @@ func (j *Janitor) RunOnce(now time.Time) error {
 
 // dropMotionless deletes the segments of camera that are past its
 // continuous_days and overlap no motion period, and returns the rest.
-func (j *Janitor) dropMotionless(camera string, files []segmentFile, now time.Time, removed *[]SegmentRef) []segmentFile {
+// eventSegments asks which of a camera's segments its alerts and detections
+// keep, when any are old enough for retain_days or continuous_days. ok is
+// false when that can't be read, and nothing should be deleted by age.
+func (j *Janitor) eventSegments(camera string, files []segmentFile, now time.Time) (keep map[string]bool, ok bool) {
+	if j.policy.EventSegments == nil || len(files) == 0 {
+		return nil, true
+	}
+	// The latest cutoff that applies: continuous_days is the shorter one.
+	var before time.Time
+	if days := j.retainDays(camera); days > 0 {
+		before = now.Add(-time.Duration(days) * day)
+	}
+	if days := j.policy.ContinuousDays[camera]; days > 0 && j.policy.MotionPeriods != nil {
+		if c := now.Add(-time.Duration(days * float64(day))); c.After(before) {
+			before = c
+		}
+	}
+	if before.IsZero() || !files[0].mod.Before(before) {
+		return nil, true // nothing old enough yet
+	}
+	keep, err := j.policy.EventSegments(camera, before)
+	if err != nil {
+		j.log.Error("can't read alerts and detections; keeping old recordings for now", "camera", camera, "err", err)
+		return nil, false
+	}
+	return keep, true
+}
+
+func (j *Janitor) dropMotionless(camera string, files []segmentFile, now time.Time, events map[string]bool, removed *[]SegmentRef) []segmentFile {
 	days := j.policy.ContinuousDays[camera]
 	if days <= 0 || j.policy.MotionPeriods == nil || len(files) == 0 {
 		return files
@@ -275,7 +314,7 @@ func (j *Janitor) dropMotionless(camera string, files []segmentFile, now time.Ti
 	var kept []segmentFile
 	dropped := 0
 	for _, f := range files {
-		if f.mod.Before(cutoff) && !overlaps(periods, f.start, f.mod) && j.remove(f) {
+		if f.mod.Before(cutoff) && !overlaps(periods, f.start, f.mod) && !events[filepath.Base(f.path)] && j.remove(f) {
 			*removed = append(*removed, f.ref())
 			dropped++
 			continue

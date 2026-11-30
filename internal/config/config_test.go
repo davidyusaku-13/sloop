@@ -368,3 +368,47 @@ cameras:
 		}
 	}
 }
+
+func TestEventRecording(t *testing.T) {
+	cfg, err := Parse([]byte(`
+cameras:
+  phone:
+    url: rtsp://x
+  yard:
+    url: rtsp://y
+    record:
+      alerts:
+        pre_capture: 0
+        post_capture: 15
+        retain: {days: 30, mode: all}
+      detections:
+        retain: {days: 0}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := cfg.Cameras["phone"].Record
+	for _, e := range []EventRecord{r.Alerts, r.Detections} {
+		if *e.PreCapture != 5 || *e.PostCapture != 5 || *e.Retain.Days != 10 || e.Retain.Mode != "motion" {
+			t.Errorf("defaults = %+v", e)
+		}
+	}
+	r = cfg.Cameras["yard"].Record
+	if a := r.Alerts; *a.PreCapture != 0 || *a.PostCapture != 15 || *a.Retain.Days != 30 || a.Retain.Mode != "all" {
+		t.Errorf("yard alerts = %+v", a)
+	}
+	if d := r.Detections; *d.Retain.Days != 0 || d.Retain.Mode != "motion" {
+		t.Errorf("yard detections = %+v", d)
+	}
+	for yaml, want := range map[string]string{
+		"alerts: {pre_capture: 90}":          "pre_capture must be between 0 and 60",
+		"detections: {post_capture: -1}":     "post_capture must be between 0 and 300",
+		"alerts: {retain: {days: -2}}":       "retain.days must be 0 or more",
+		"detections: {retain: {mode: some}}": `mode must be all, motion or active_objects, not "some"`,
+	} {
+		_, err := Parse([]byte("cameras:\n  phone:\n    url: rtsp://x\n    record:\n      " + yaml + "\n"))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("record %s: err = %v, want %q", yaml, err, want)
+		}
+	}
+}

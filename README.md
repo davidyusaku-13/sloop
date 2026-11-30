@@ -190,6 +190,29 @@ Sloop checks the recordings folder every minute and deletes, oldest first:
 - the oldest recordings when the disk has less than `storage.min_free_gb`
   free (5 GB by default)
 
+On cameras with [object detection](#object-detection), recordings of
+[alerts and detections](#review) are kept longer: 10 days by default, even
+past `retain_days` and `continuous_days`, along with 5 seconds before and
+after each. As in Frigate, only those segments with motion or objects are
+kept. Per camera, in Frigate's format:
+
+```yaml
+    record:
+      alerts:
+        pre_capture: 5
+        post_capture: 5
+        retain:
+          days: 30
+          mode: motion   # all, motion (motion or objects), or active_objects
+      detections:
+        retain:
+          days: 3
+```
+
+The review items themselves go after the same number of days. When the disk
+is nearly full or recordings pass `max_size_gb`, the oldest recordings go
+first, whether or not an event keeps them, as in Frigate.
+
 It never deletes the segment a camera is still writing. If the disk stays
 full anyway, for example because other files fill it, the web page shows a
 warning. Sloop Camera records about 1.8 GB a day; IP Webcam at 1080p about

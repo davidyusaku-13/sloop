@@ -90,6 +90,10 @@ func run(configPath string, log *slog.Logger) error {
 		return err
 	}
 	defer cat.Close()
+	// Set before the first cleanup, so recordings of alerts and detections
+	// are never deleted by age. It doesn't wait for the model: saved items
+	// keep their recordings even when detection can't run.
+	cat.SetEventRetention(eventRetention(cfg))
 
 	// watchers is filled in as cameras are created, before the janitor's
 	// Run starts, so it sees motion periods that haven't ended yet.
@@ -116,6 +120,9 @@ func run(configPath string, log *slog.Logger) error {
 				}
 			}
 			return out, nil
+		},
+		EventSegments: func(camera string, before time.Time) (map[string]bool, error) {
+			return cat.EventSegments(context.Background(), camera, before)
 		},
 	}, log, bus)
 	// Clean up once before cameras start, in case the disk is already full.
@@ -404,4 +411,24 @@ func reviewRules(cc *config.Camera) review.Rules {
 		}
 	}
 	return review.Rules{Alerts: level(cc.Review.Alerts), Detections: level(cc.Review.Detections)}
+}
+
+// eventRetention is, for each camera with object detection on, how long
+// the recordings around its alerts and detections are kept.
+func eventRetention(cfg *config.Config) map[string]catalog.EventRetention {
+	keep := func(e config.EventRecord) catalog.EventKeep {
+		return catalog.EventKeep{
+			PreCapture:  time.Duration(*e.PreCapture) * time.Second,
+			PostCapture: time.Duration(*e.PostCapture) * time.Second,
+			Days:        *e.Retain.Days,
+			Mode:        e.Retain.Mode,
+		}
+	}
+	out := map[string]catalog.EventRetention{}
+	for _, cc := range cfg.CameraList() {
+		if cc.Detect.IsEnabled() && cc.Motion.IsEnabled() {
+			out[cc.Name] = catalog.EventRetention{Alerts: keep(cc.Record.Alerts), Detections: keep(cc.Record.Detections)}
+		}
+	}
+	return out
 }

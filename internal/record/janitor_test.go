@@ -281,3 +281,75 @@ func TestJanitorKeepsEverythingWhenMotionIsUnknown(t *testing.T) {
 		t.Error("without motion data, nothing may be deleted for lack of motion")
 	}
 }
+
+func TestJanitorKeepsRecordingsOfEvents(t *testing.T) {
+	root := t.TempDir()
+	now := time.Now().Truncate(time.Second)
+	seg := func(start time.Time) string { return segment(t, root, "phone", start, start.Add(time.Minute), 10) }
+	old := now.Add(-5 * day)
+	event := seg(old)                  // past retain_days, but an alert keeps it
+	plain := seg(old.Add(time.Minute)) // past retain_days
+	still := seg(now.Add(-2 * day))    // past continuous_days, no motion, an alert keeps it
+	stillPlain := seg(now.Add(-2*day + time.Minute))
+	seg(now.Add(-time.Minute))
+
+	var before time.Time
+	j := newTestJanitor(t, Policy{
+		Root:           root,
+		RetainDays:     3,
+		ContinuousDays: map[string]float64{"phone": 1},
+		MotionPeriods:  func(string, time.Time, time.Time) ([]Period, error) { return nil, nil },
+		EventSegments: func(camera string, b time.Time) (map[string]bool, error) {
+			before = b
+			return map[string]bool{filepath.Base(event): true, filepath.Base(still): true}, nil
+		},
+	}, 1<<40)
+	if err := j.RunOnce(now); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(event) || !exists(still) {
+		t.Error("segments that alerts or detections keep were deleted")
+	}
+	if exists(plain) || exists(stillPlain) {
+		t.Error("segments no event keeps should be deleted as before")
+	}
+	if want := now.Add(-day); !before.Equal(want) {
+		t.Errorf("asked for segments before %v, want the continuous_days cutoff %v", before, want)
+	}
+}
+
+func TestJanitorKeepsOldRecordingsWhenEventsAreUnknown(t *testing.T) {
+	root := t.TempDir()
+	now := time.Now().Truncate(time.Second)
+	old := segment(t, root, "phone", now.Add(-5*day), now.Add(-5*day+time.Minute), 10)
+	segment(t, root, "phone", now.Add(-time.Minute), now, 10)
+	j := newTestJanitor(t, Policy{
+		Root: root, RetainDays: 3,
+		EventSegments: func(string, time.Time) (map[string]bool, error) { return nil, errors.New("database is locked") },
+	}, 1<<40)
+	if err := j.RunOnce(now); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(old) {
+		t.Error("without event data, nothing may be deleted by age")
+	}
+}
+
+func TestJanitorFreesSpaceEvenFromEvents(t *testing.T) {
+	root := t.TempDir()
+	now := time.Now().Truncate(time.Second)
+	event := segment(t, root, "phone", now.Add(-time.Hour), now.Add(-time.Hour+time.Minute), 100)
+	segment(t, root, "phone", now.Add(-time.Minute), now, 100)
+	j := newTestJanitor(t, Policy{
+		Root: root, MaxSize: 150,
+		EventSegments: func(string, time.Time) (map[string]bool, error) {
+			return map[string]bool{filepath.Base(event): true}, nil
+		},
+	}, 1<<40)
+	if err := j.RunOnce(now); err != nil {
+		t.Fatal(err)
+	}
+	if exists(event) {
+		t.Error("over max_size_gb, the oldest segment goes even if an event keeps it, as in Frigate")
+	}
+}

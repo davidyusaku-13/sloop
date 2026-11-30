@@ -67,3 +67,30 @@ cameras:
 		t.Errorf("detections = %+v, want off, every label, 30 s", r.Detections)
 	}
 }
+
+func TestEventRetention(t *testing.T) {
+	cfg, err := config.Parse([]byte(`
+cameras:
+  phone:
+    url: rtsp://x
+    record:
+      alerts: {post_capture: 20, retain: {days: 30, mode: all}}
+  plain:
+    url: rtsp://y
+    detect: {enabled: false}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := eventRetention(cfg)
+	if _, ok := r["plain"]; ok || len(r) != 1 {
+		t.Fatalf("retention = %+v, want only phone, which detects objects", r)
+	}
+	a, d := r["phone"].Alerts, r["phone"].Detections
+	if a.PreCapture != 5*time.Second || a.PostCapture != 20*time.Second || a.Days != 30 || a.Mode != "all" {
+		t.Errorf("alerts = %+v", a)
+	}
+	if d.PreCapture != 5*time.Second || d.Days != 10 || d.Mode != "motion" {
+		t.Errorf("detections = %+v", d)
+	}
+}

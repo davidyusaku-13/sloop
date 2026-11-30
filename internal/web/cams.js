@@ -102,10 +102,16 @@ window.Sloop = (() => {
         textContent: "Play recording",
       }));
     } else {
-      info.append(el("span", { className: "hint", textContent: "Recording not ready yet" }));
+      info.append(el("span", { className: "hint", textContent: missingRecording(o.end) }));
     }
     li.append(info);
     return li;
+  }
+
+  // missingRecording says why there's no recording to play: a segment is
+  // indexed within a couple of minutes, so after that it has been deleted.
+  function missingRecording(end) {
+    return end && Date.now() - new Date(end) > 3 * 60e3 ? "Recording deleted" : "Recording not ready yet";
   }
 
   async function fetchEvents(name, limit = 50) {
@@ -259,5 +265,5 @@ window.Sloop = (() => {
     open();
   }
 
-  return { cams, labelName, zoneName, status, badges, eventItem, fetchEvents, loadEvents, loadRecordings, emptyItem, el, connect };
+  return { cams, labelName, zoneName, status, badges, eventItem, fetchEvents, loadEvents, loadRecordings, emptyItem, el, connect, missingRecording };
 })();
