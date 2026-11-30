@@ -85,6 +85,14 @@ details { border-top: 1px solid var(--line); padding: 10px 14px; }
 summary { cursor: pointer; color: var(--muted); }
 .cam ul { margin: 8px 0 0; padding: 0; list-style: none; max-height: 220px; overflow-y: auto; }
 .cam li a { display: block; padding: 6px 0; }
+.cam li.event { display: flex; gap: 12px; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.cam li.event:last-child { border-bottom: 0; }
+.cam li.event div { display: grid; gap: 2px; font-size: 14px; min-width: 0; }
+.cam li.event div a { display: inline; padding: 0; }
+.cam li a.snap { position: relative; display: block; flex: none; width: 144px; padding: 0; line-height: 0; }
+.cam .snap img { aspect-ratio: auto; height: auto; border-radius: 4px; }
+.snap .box { position: absolute; border: 2px solid var(--ok); border-radius: 2px; pointer-events: none; }
+.cam details.events ul { max-height: 360px; }
 .cam details.day { border: 0; padding: 4px 0; }
 .cam details.day summary { color: var(--fg); }
 .cam details.day ul { margin: 4px 0 4px 16px; max-height: 260px; }

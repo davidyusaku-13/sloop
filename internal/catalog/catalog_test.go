@@ -320,8 +320,8 @@ func TestObjectsLabelSegmentsAndDays(t *testing.T) {
 	}
 	c.Sync(ctx, root, minute(segLen))
 	// A person from +30 s to +70 s (segments 0 and 1), a dog in segment 1.
-	c.AddObject(ctx, "phone", ObjectPeriod{Label: "person", Start: base.Add(30 * time.Second), End: base.Add(70 * time.Second), Score: 0.91})
-	c.AddObject(ctx, "phone", ObjectPeriod{Label: "dog", Start: base.Add(80 * time.Second), End: base.Add(90 * time.Second), Score: 0.7})
+	c.AddObject(ctx, "phone", ObjectPeriod{ID: "20261128-235830-000001", Label: "person", Start: base.Add(30 * time.Second), End: base.Add(70 * time.Second), Score: 0.91})
+	c.AddObject(ctx, "phone", ObjectPeriod{ID: "20261128-235920-000002", Label: "dog", Start: base.Add(80 * time.Second), End: base.Add(90 * time.Second), Score: 0.7})
 
 	segs, _ := c.List(ctx, "phone", time.Time{}, time.Time{}, 0)
 	first, second, third := segs[2].Objects, segs[1].Objects, segs[0].Objects
@@ -341,5 +341,95 @@ func TestObjectsLabelSegmentsAndDays(t *testing.T) {
 	periods, _ := c.Objects(ctx, "phone", time.Time{}, time.Time{}, 0)
 	if len(periods) != 2 || periods[0].Label != "dog" || periods[1].Score != 0.91 {
 		t.Errorf("periods = %+v", periods)
+	}
+}
+
+func TestObjectsKeepBoxSnapshotAndRecording(t *testing.T) {
+	c, root := newCatalog(t, nil)
+	c.now = func() time.Time { return base.Add(time.Hour) }
+	segment(t, root, "phone", base, base.Add(segLen), 10)
+	segment(t, root, "phone", base.Add(segLen), base.Add(2*segLen), 10)
+	c.Sync(ctx, root, minute(segLen))
+	box := &Box{X: 0.1, Y: 0.2, W: 0.3, H: 0.4}
+	start := base.Add(segLen + 12500*time.Millisecond)
+	if err := c.AddObject(ctx, "phone", ObjectPeriod{ID: "20261128-235912-abcdef", Label: "person", Start: start, End: start.Add(5 * time.Second), Score: 0.8, Box: box, Snapshot: true}); err != nil {
+		t.Fatal(err)
+	}
+	// Not indexed yet: in the segment still being written.
+	late := base.Add(3 * segLen)
+	c.AddObject(ctx, "phone", ObjectPeriod{ID: "20261129-000100-abcdef", Label: "person", Start: late, End: late.Add(time.Second), Score: 0.7})
+	if err := c.AddObject(ctx, "phone", ObjectPeriod{ID: "20261128-235912-abcdef", Label: "dog", Start: start, End: start, Score: 0.7}); err == nil {
+		t.Error("a second object with the same ID was saved")
+	}
+
+	got, err := c.Objects(ctx, "phone", time.Time{}, time.Time{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("got %d objects, want 2", len(got))
+	}
+	if got[0].Recording != nil || got[0].Box != nil || got[0].Snapshot {
+		t.Errorf("late object = %+v, want no recording, box or snapshot", got[0])
+	}
+	p := got[1]
+	if p.ID != "20261128-235912-abcdef" || p.Box == nil || *p.Box != *box || !p.Snapshot {
+		t.Errorf("object = %+v", p)
+	}
+	if p.Recording == nil || p.Recording.File != base.Add(segLen).Format("20060102-150405")+".mp4" || p.Recording.Offset != 12.5 {
+		t.Errorf("recording = %+v, want the second segment at 12.5 s", p.Recording)
+	}
+}
+
+func TestOpenMigratesSchemaThreeObjects(t *testing.T) {
+	c, root := newCatalog(t, nil)
+	// Turn it back into the schema 3 database the previous Sloop made, with
+	// one object period in it.
+	if _, err := c.db.Exec(`DROP TABLE objects;
+		CREATE TABLE objects (camera TEXT NOT NULL, label TEXT NOT NULL, start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL, score REAL NOT NULL);
+		PRAGMA user_version = 3`); err != nil {
+		t.Fatal(err)
+	}
+	c.db.Exec("INSERT INTO objects VALUES ('phone', 'person', ?, ?, 0.9)", base.UnixMilli(), base.Add(time.Second).UnixMilli())
+	c.Close()
+	c, err := Open(filepath.Join(root, "sloop.db"), quiet, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	got, err := c.Objects(ctx, "phone", time.Time{}, time.Time{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || !record.IsEventID(got[0].ID) || got[0].ID[:15] != base.Format("20060102-150405") || got[0].Box != nil {
+		t.Fatalf("migrated = %+v, want an ID from its start time and no box", got)
+	}
+}
+
+func TestSyncDeletesSnapshotsOfPrunedObjects(t *testing.T) {
+	c, root := newCatalog(t, nil)
+	c.now = func() time.Time { return base.Add(time.Hour) }
+	segment(t, root, "phone", base, base.Add(segLen), 10)
+	camDir := filepath.Join(root, "phone")
+	old, kept := "20261128-220000-000001", "20261128-235810-000002"
+	for _, id := range []string{old, kept} {
+		if err := record.SaveSnapshot(camDir, id, []byte{0xFF, 0xD8}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.AddObject(ctx, "phone", ObjectPeriod{ID: old, Label: "person", Start: base.Add(-2 * time.Hour), End: base.Add(-time.Hour), Score: 0.8, Snapshot: true})
+	c.AddObject(ctx, "phone", ObjectPeriod{ID: kept, Label: "person", Start: base.Add(10 * time.Second), End: base.Add(20 * time.Second), Score: 0.8, Snapshot: true})
+	if _, err := c.Sync(ctx, root, minute(segLen)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(record.SnapshotPath(camDir, old)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the pruned object's snapshot is still there: %v", err)
+	}
+	if _, err := os.Stat(record.SnapshotPath(camDir, kept)); err != nil {
+		t.Errorf("the kept object's snapshot is gone: %v", err)
+	}
+	// The snapshots folder isn't a camera, and its files aren't segments.
+	if segs, _ := c.List(ctx, "phone", time.Time{}, time.Time{}, 0); len(segs) != 1 {
+		t.Errorf("segments = %+v", segs)
 	}
 }

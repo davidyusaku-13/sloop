@@ -3,6 +3,7 @@ package record
 
 import (
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"time"
@@ -31,6 +32,29 @@ type SegmentRef struct {
 // IsSegmentName reports whether name is a valid segment file name. Use it to
 // validate names from requests before touching the file system.
 func IsSegmentName(name string) bool { return segmentName.MatchString(name) }
+
+// eventID matches the IDs of tracked objects (detect.newEventID), and of
+// object periods saved before they had IDs.
+var eventID = regexp.MustCompile(`^\d{8}-\d{6}-[0-9a-f]{6}$`)
+
+// IsEventID reports whether id is a valid tracked object ID, which makes it
+// safe to use in a snapshot's file name.
+func IsEventID(id string) bool { return eventID.MatchString(id) }
+
+// SnapshotPath is where the snapshot of a tracked object is saved, in a
+// snapshots folder inside the camera's recordings folder.
+func SnapshotPath(cameraDir, id string) string {
+	return filepath.Join(cameraDir, "snapshots", id+".jpg")
+}
+
+// SaveSnapshot writes a tracked object's snapshot, creating the folder.
+func SaveSnapshot(cameraDir, id string, jpeg []byte) error {
+	p := SnapshotPath(cameraDir, id)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(p, jpeg, 0o644)
+}
 
 // List returns the segments in dir, newest first.
 func List(dir string) ([]Segment, error) {

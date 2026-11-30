@@ -37,12 +37,73 @@ function cameraCard(cam) {
       <span class="name-wrap"><span class="name"></span><span class="motion" hidden>Motion</span><span class="labels"></span></span>
       <span class="status" aria-live="polite"></span>
     </div>
-    <details><summary>Recordings<span class="usage"></span></summary><ul></ul></details>`;
+    <details class="events" ${cam.objects ? "" : "hidden"}><summary>Events</summary><ul></ul></details>
+    <details class="recordings"><summary>Recordings<span class="usage"></span></summary><ul></ul></details>`;
   card.querySelector(".name").textContent = cam.name;
-  card.querySelector("details").addEventListener("toggle", (e) => {
-    if (e.target.open) loadRecordings(cam.name, card.querySelector("ul"));
+  const recordings = card.querySelector("details.recordings");
+  recordings.addEventListener("toggle", () => {
+    if (recordings.open) loadRecordings(cam.name, recordings.querySelector("ul"));
+  });
+  const events = card.querySelector("details.events");
+  events.addEventListener("toggle", () => {
+    if (events.open) loadEvents(cam.name, events.querySelector("ul"));
   });
   return card;
+}
+
+function formatSeconds(s) {
+  s = Math.max(1, Math.round(s));
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
+}
+
+// loadEvents lists the camera's latest tracked objects, each with its
+// snapshot, the box it was found in, and a link to the moment it appeared.
+async function loadEvents(name, list) {
+  const cam = encodeURIComponent(name);
+  let objs;
+  try {
+    objs = await (await fetch(`/api/cameras/${cam}/objects?limit=50`)).json();
+  } catch {
+    list.replaceChildren(emptyItem("Couldn't load events"));
+    return;
+  }
+  if (!objs.length) {
+    list.replaceChildren(emptyItem("No events yet"));
+    return;
+  }
+  list.replaceChildren(...objs.map((o) => {
+    const li = Object.assign(document.createElement("li"), { className: "event" });
+    if (o.snapshot) {
+      const src = `/api/cameras/${cam}/objects/${encodeURIComponent(o.id)}/snapshot.jpg`;
+      const snap = Object.assign(document.createElement("a"), { className: "snap", href: src, target: "_blank" });
+      snap.append(Object.assign(document.createElement("img"), { src, loading: "lazy", alt: `Snapshot of ${labelName(o.label).toLowerCase()}` }));
+      if (o.box) {
+        const b = Object.assign(document.createElement("span"), { className: "box" });
+        Object.assign(b.style, { left: `${o.box.x * 100}%`, top: `${o.box.y * 100}%`, width: `${o.box.w * 100}%`, height: `${o.box.h * 100}%` });
+        snap.append(b);
+      }
+      li.append(snap);
+    }
+    const text = document.createElement("div");
+    const start = new Date(o.start);
+    const when = start.toDateString() === new Date().toDateString()
+      ? start.toLocaleTimeString()
+      : start.toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    text.append(
+      Object.assign(document.createElement("strong"), { textContent: `${labelName(o.label)}, ${Math.round(o.score * 100)}%` }),
+      Object.assign(document.createElement("span"), { textContent: `${when}, for ${formatSeconds((new Date(o.end) - start) / 1000)}` }),
+    );
+    if (o.recording) {
+      text.append(Object.assign(document.createElement("a"), {
+        href: `/recordings/${cam}/${o.recording.file}#t=${Math.max(0, Math.floor(o.recording.offset - 2))}`,
+        textContent: "Play recording",
+      }));
+    } else {
+      text.append(Object.assign(document.createElement("span"), { className: "hint", textContent: "Recording not ready yet" }));
+    }
+    li.append(text);
+    return li;
+  }));
 }
 
 // labelName turns a model label into words: cell_phone becomes "Cell phone".
@@ -163,11 +224,16 @@ function showStatus(name) {
   badge.hidden = !moving;
   badge.title = moving && cam.motion.since ? "Since " + new Date(cam.motion.since).toLocaleTimeString() : "";
 
-  const seen = (cam.objects && cam.objects.seen) || [];
-  card.querySelector(".labels").replaceChildren(...seen.map((o) => Object.assign(document.createElement("span"), {
+  // One badge per label, with a count when several are in view.
+  const byLabel = new Map();
+  for (const o of (cam.objects && cam.objects.seen) || []) {
+    if (!byLabel.has(o.label)) byLabel.set(o.label, []);
+    byLabel.get(o.label).push(o);
+  }
+  card.querySelector(".labels").replaceChildren(...[...byLabel].map(([label, objs]) => Object.assign(document.createElement("span"), {
     className: "object-badge",
-    textContent: labelName(o.label),
-    title: `Score ${Math.round(o.score * 100)}%, since ${new Date(o.since).toLocaleTimeString()}`,
+    textContent: labelName(label) + (objs.length > 1 ? ` ×${objs.length}` : ""),
+    title: objs.map((o) => `Score ${Math.round(o.score * 100)}%, since ${new Date(o.since).toLocaleTimeString()}`).join("\n"),
   })));
 }
 
@@ -193,9 +259,14 @@ function buildCards(list) {
 
 function reloadOpenRecordings() {
   for (const card of document.querySelectorAll(".cam")) {
-    const details = card.querySelector("details");
+    const details = card.querySelector("details.recordings");
     if (details.open) loadRecordings(card.dataset.cam, details.querySelector("ul"));
   }
+}
+
+function reloadOpenEvents(name) {
+  const details = document.querySelector(`[data-cam="${CSS.escape(name)}"] details.events`);
+  if (details && details.open) loadEvents(name, details.querySelector("ul"));
 }
 
 function handle(msg) {
@@ -229,16 +300,18 @@ function handle(msg) {
     case "object.start":
       if (cam && cam.objects) {
         const o = msg.data.object;
-        cam.objects.seen = [...cam.objects.seen.filter((s) => s.label !== o.label), { label: o.label, score: o.score, since: msg.time }];
+        cam.objects.seen = [...cam.objects.seen.filter((s) => s.id !== msg.data.id), { id: msg.data.id, label: o.label, score: o.score, since: msg.time }];
       }
       break;
     case "object.end":
-      if (cam && cam.objects) cam.objects.seen = cam.objects.seen.filter((s) => s.label !== msg.data.label);
+      if (cam && cam.objects) cam.objects.seen = cam.objects.seen.filter((s) => s.id !== msg.data.id);
       reloadOpenRecordings();
+      if (cam) reloadOpenEvents(msg.camera);
       break;
     case "storage.deleted":
     case "recording.added":
       reloadOpenRecordings();
+      if (cam) reloadOpenEvents(msg.camera); // "Play recording" may now work
       break;
   }
   if (cam) showStatus(msg.camera);

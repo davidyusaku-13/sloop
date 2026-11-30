@@ -16,6 +16,7 @@ import (
 	"github.com/davidyusaku-13/sloop/internal/catalog"
 	"github.com/davidyusaku-13/sloop/internal/config"
 	"github.com/davidyusaku-13/sloop/internal/events"
+	"github.com/davidyusaku-13/sloop/internal/record"
 )
 
 func get(t *testing.T, u string) (int, []byte) {
@@ -158,5 +159,42 @@ func TestMasksPageAndStatus(t *testing.T) {
 	m := cams[0].Motion.Masks
 	if len(m) != 1 || m[0].Name != "monitor" || !m[0].Enabled || len(m[0].Polygons[0]) != 3 || m[0].Polygons[0][1].X != 0.7 {
 		t.Fatalf("masks = %+v", m)
+	}
+}
+
+func TestObjectsAndSnapshots(t *testing.T) {
+	root := t.TempDir()
+	bus := events.NewBus()
+	cam := camera.New(&config.Camera{Name: "phone", URL: "rtsp://x"}, root, quiet, bus)
+	srv, _, cat := newTestServerWithCatalog(t, bus, cam, root)
+	id := "20261130-091502-3f9a1c"
+	jpeg := []byte{0xFF, 0xD8, 0xFF, 0xD9}
+	if err := record.SaveSnapshot(cam.RecordDir, id, jpeg); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2026, 11, 30, 9, 15, 2, 0, time.Local)
+	cat.AddObject(context.Background(), "phone", catalog.ObjectPeriod{
+		ID: id, Label: "person", Start: start, End: start.Add(time.Minute), Score: 0.9,
+		Box: &catalog.Box{X: 0.1, Y: 0.2, W: 0.3, H: 0.4}, Snapshot: true,
+	})
+
+	code, body := get(t, srv.URL+"/api/cameras/phone/objects")
+	var objs []catalog.ObjectPeriod
+	json.Unmarshal(body, &objs)
+	if code != 200 || len(objs) != 1 || objs[0].ID != id || objs[0].Box == nil || !objs[0].Snapshot {
+		t.Fatalf("objects: %d %s", code, body)
+	}
+
+	base := srv.URL + "/api/cameras/phone/objects/"
+	if code, body := get(t, base+id+"/snapshot.jpg"); code != 200 || string(body) != string(jpeg) {
+		t.Errorf("snapshot: %d %q", code, body)
+	}
+	if code, _ := get(t, base+"20261130-091502-000000/snapshot.jpg"); code != http.StatusNotFound {
+		t.Errorf("missing snapshot: got %d, want 404", code)
+	}
+	for _, bad := range []string{"..%2F..%2Fsloop.db", "abc"} {
+		if code, _ := get(t, base+bad+"/snapshot.jpg"); code != http.StatusBadRequest {
+			t.Errorf("id %q: got %d, want 400", bad, code)
+		}
 	}
 }

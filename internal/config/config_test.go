@@ -223,3 +223,42 @@ cameras:
 		}
 	}
 }
+
+func TestDetectFilters(t *testing.T) {
+	cfg, err := Parse([]byte(`
+cameras:
+  phone:
+    url: rtsp://10.0.0.2:8554/camera
+    detect:
+      objects: [person, car]
+      filters:
+        person: {min_area: 0.01, max_area: 0.6}
+        car: {min_score: 0.5}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := cfg.Cameras["phone"].Detect.Filters
+	if f["person"].MinArea != 0.01 || f["person"].MaxArea != 0.6 || f["car"].MinScore != 0.5 {
+		t.Errorf("filters = %+v", f)
+	}
+
+	for yaml, want := range map[string]string{
+		"dog: {min_area: 0.1}":                   "isn't in detect.objects",
+		"person: {min_area: 5000}":               "shares of the frame",
+		"person: {min_area: 0.5, max_area: 0.2}": "smaller than max_area",
+		"person: {min_score: 1.5}":               "min_score must be between",
+	} {
+		_, err := Parse([]byte(`
+cameras:
+  phone:
+    url: rtsp://10.0.0.2:8554/camera
+    detect:
+      filters:
+        ` + yaml + `
+`))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: error %v, want one mentioning %q", yaml, err, want)
+		}
+	}
+}

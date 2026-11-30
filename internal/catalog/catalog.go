@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,7 +32,7 @@ var errNewerSchema = errors.New("made by a newer version of Sloop")
 
 // schemaVersion is stored in SQLite's user_version. Bump it with a new entry
 // in migrations when the schema changes.
-const schemaVersion = 3
+const schemaVersion = 4
 
 var migrations = []string{
 	// 1: segments.
@@ -60,6 +61,16 @@ var migrations = []string{
 		score    REAL    NOT NULL
 	);
 	CREATE INDEX objects_camera_start ON objects (camera, start_ms);`,
+	// 4: object periods become tracked objects, with an ID, the best box and
+	// a snapshot. Older periods get an ID from their start time and row.
+	`ALTER TABLE objects ADD COLUMN id TEXT;
+	ALTER TABLE objects ADD COLUMN box_x REAL;
+	ALTER TABLE objects ADD COLUMN box_y REAL;
+	ALTER TABLE objects ADD COLUMN box_w REAL;
+	ALTER TABLE objects ADD COLUMN box_h REAL;
+	ALTER TABLE objects ADD COLUMN snapshot INTEGER NOT NULL DEFAULT 0;
+	UPDATE objects SET id = strftime('%Y%m%d-%H%M%S', start_ms / 1000, 'unixepoch', 'localtime') || '-' || printf('%06x', rowid);
+	CREATE UNIQUE INDEX objects_camera_id ON objects (camera, id);`,
 }
 
 // Segment is one recorded file.
@@ -75,12 +86,36 @@ type Segment struct {
 	Objects []string `json:"objects"`
 }
 
-// ObjectPeriod is a span of time a label was in view, with its best score.
+// ObjectPeriod is one tracked object: the span of time it was in view, with
+// its best detection.
 type ObjectPeriod struct {
+	ID    string    `json:"id"`
 	Label string    `json:"label"`
 	Start time.Time `json:"start"`
 	End   time.Time `json:"end"`
 	Score float64   `json:"score"`
+	// Box is where the object was in the snapshot, in shares of the frame.
+	// It's null for periods saved before Sloop tracked objects.
+	Box *Box `json:"box"`
+	// Snapshot is true when a snapshot of the object was saved.
+	Snapshot bool `json:"snapshot"`
+	// Recording is the segment the object first appears in, once it's
+	// indexed, and how many seconds into it. Only listing fills it in.
+	Recording *RecordingAt `json:"recording"`
+}
+
+// Box is a rectangle in shares of the frame (0 to 1).
+type Box struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+	W float64 `json:"w"`
+	H float64 `json:"h"`
+}
+
+// RecordingAt is a moment in a recorded segment.
+type RecordingAt struct {
+	File   string  `json:"file"`
+	Offset float64 `json:"offset"` // seconds from the segment's start
 }
 
 // Period is a span of time with motion.
@@ -223,7 +258,7 @@ func (c *Catalog) Sync(ctx context.Context, root string, segLen SegmentLength) (
 			return added, err
 		}
 	}
-	return added, c.pruneMotion(ctx)
+	return added, c.pruneMotion(ctx, root)
 }
 
 type known struct {
@@ -412,17 +447,30 @@ func splitLabels(s sql.NullString) []string {
 	return out
 }
 
-// AddObject saves a period a label was in view.
+// AddObject saves a tracked object. Its ID must be unique for the camera.
 func (c *Catalog) AddObject(ctx context.Context, camera string, p ObjectPeriod) error {
-	_, err := c.db.ExecContext(ctx, "INSERT INTO objects (camera, label, start_ms, end_ms, score) VALUES (?, ?, ?, ?, ?)",
-		camera, p.Label, p.Start.UnixMilli(), p.End.UnixMilli(), p.Score)
+	var x, y, w, h sql.NullFloat64
+	if b := p.Box; b != nil {
+		x, y, w, h = nullFloat(b.X), nullFloat(b.Y), nullFloat(b.W), nullFloat(b.H)
+	}
+	_, err := c.db.ExecContext(ctx,
+		`INSERT INTO objects (camera, id, label, start_ms, end_ms, score, box_x, box_y, box_w, box_h, snapshot)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		camera, p.ID, p.Label, p.Start.UnixMilli(), p.End.UnixMilli(), p.Score, x, y, w, h, p.Snapshot)
 	return err
 }
 
-// Objects returns a camera's object periods that overlap [from, to), newest
+func nullFloat(f float64) sql.NullFloat64 { return sql.NullFloat64{Float64: f, Valid: true} }
+
+// objectRecording is a SELECT column with the segment that holds an
+// object's start, as "file|start_ms", or NULL.
+const objectRecording = `(SELECT s.file || '|' || s.start_ms FROM segments s WHERE s.camera = objects.camera
+	AND s.start_ms <= objects.start_ms AND s.end_ms > objects.start_ms ORDER BY s.start_ms DESC LIMIT 1)`
+
+// Objects returns a camera's tracked objects that overlap [from, to), newest
 // first, with the same rules for from, to and limit as Motion.
 func (c *Catalog) Objects(ctx context.Context, camera string, from, to time.Time, limit int) ([]ObjectPeriod, error) {
-	q := "SELECT label, start_ms, end_ms, score FROM objects WHERE camera = ?"
+	q := "SELECT id, label, start_ms, end_ms, score, box_x, box_y, box_w, box_h, snapshot, " + objectRecording + " FROM objects WHERE camera = ?"
 	args := []any{camera}
 	if !from.IsZero() {
 		q += " AND end_ms >= ?"
@@ -446,10 +494,20 @@ func (c *Catalog) Objects(ctx context.Context, camera string, from, to time.Time
 	for rows.Next() {
 		var p ObjectPeriod
 		var startMs, endMs int64
-		if err := rows.Scan(&p.Label, &startMs, &endMs, &p.Score); err != nil {
+		var x, y, w, h sql.NullFloat64
+		var rec sql.NullString
+		if err := rows.Scan(&p.ID, &p.Label, &startMs, &endMs, &p.Score, &x, &y, &w, &h, &p.Snapshot, &rec); err != nil {
 			return nil, err
 		}
 		p.Start, p.End = time.UnixMilli(startMs), time.UnixMilli(endMs)
+		if x.Valid && y.Valid && w.Valid && h.Valid {
+			p.Box = &Box{X: x.Float64, Y: y.Float64, W: w.Float64, H: h.Float64}
+		}
+		if file, segStart, ok := strings.Cut(rec.String, "|"); rec.Valid && ok {
+			if ms, err := strconv.ParseInt(segStart, 10, 64); err == nil {
+				p.Recording = &RecordingAt{File: file, Offset: float64(startMs-ms) / 1000}
+			}
+		}
 		out = append(out, p)
 	}
 	return out, rows.Err()
@@ -497,13 +555,30 @@ func (c *Catalog) Motion(ctx context.Context, camera string, from, to time.Time,
 }
 
 // pruneMotion drops motion and object periods that ended before a camera's oldest
-// recording, since the video they point at is gone. A camera with no
-// recordings keeps its periods.
-func (c *Catalog) pruneMotion(ctx context.Context) error {
+// recording, since the video they point at is gone, and the objects'
+// snapshots under root. A camera with no recordings keeps its periods.
+func (c *Catalog) pruneMotion(ctx context.Context, root string) error {
+	const before = ` WHERE end_ms < COALESCE((SELECT MIN(start_ms) FROM segments s WHERE s.camera = %[1]s.camera), 0)`
+	rows, err := c.db.QueryContext(ctx, "SELECT camera, id FROM objects"+fmt.Sprintf(before, "objects")+" AND snapshot")
+	if err != nil {
+		return err
+	}
+	var snapshots []string
+	for rows.Next() {
+		var cam, id string
+		if rows.Scan(&cam, &id) == nil && record.IsEventID(id) {
+			snapshots = append(snapshots, record.SnapshotPath(filepath.Join(root, cam), id))
+		}
+	}
+	rows.Close()
 	for _, table := range []string{"motion", "objects"} {
-		if _, err := c.db.ExecContext(ctx, `DELETE FROM `+table+` WHERE end_ms <
-			COALESCE((SELECT MIN(start_ms) FROM segments s WHERE s.camera = `+table+`.camera), 0)`); err != nil {
+		if _, err := c.db.ExecContext(ctx, "DELETE FROM "+table+fmt.Sprintf(before, table)); err != nil {
 			return err
+		}
+	}
+	for _, p := range snapshots {
+		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+			c.log.Warn("deleting an old snapshot failed", "file", p, "err", err)
 		}
 	}
 	return nil

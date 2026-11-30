@@ -14,7 +14,7 @@ import (
 	"github.com/davidyusaku-13/sloop/internal/live"
 )
 
-// confirmFrames is how many frames in a row must show a label before it
+// confirmFrames is how many frames in a row must show an object before it
 // counts, as with motion: one frame is too easily a false detection.
 const confirmFrames = 2
 
@@ -24,6 +24,43 @@ type Settings struct {
 	Objects  []string
 	MinScore float64
 	OffDelay time.Duration
+	// Filters override MinScore and limit box sizes per label.
+	Filters map[string]Filter
+}
+
+// Filter is Frigate's per-label object filter. Areas are shares of the
+// frame (0 to 1); zero means no limit.
+type Filter struct {
+	MinScore float64
+	MinArea  float64
+	MaxArea  float64
+}
+
+// keep reports whether a detection passes the camera's label list and its
+// label's filter.
+func (s Settings) keep(o Object) bool {
+	if !slices.Contains(s.Objects, o.Label) {
+		return false
+	}
+	f := s.Filters[o.Label]
+	minScore := s.MinScore
+	if f.MinScore > 0 {
+		minScore = f.MinScore
+	}
+	area := o.W * o.H
+	return o.Score >= minScore && area >= f.MinArea && (f.MaxArea == 0 || area <= f.MaxArea)
+}
+
+// lowestScore is the lowest score any label accepts, which is what the
+// model is asked for.
+func (s Settings) lowestScore() float64 {
+	low := s.MinScore
+	for _, f := range s.Filters {
+		if f.MinScore > 0 && f.MinScore < low {
+			low = f.MinScore
+		}
+	}
+	return low
 }
 
 // MotionSource tells the watcher when there's motion, which is when
@@ -34,36 +71,34 @@ type MotionSource interface {
 
 // StartData is the Data of an object.start event.
 type StartData struct {
+	ID     string `json:"id"`
 	Object Object `json:"object"`
 }
 
-// EndData is the Data of an object.end event: one period a label was seen,
-// with its best detection.
+// EndData is the Data of an object.end event: one tracked object, from
+// its first to its last detection, with its best detection.
 type EndData struct {
+	ID    string    `json:"id"`
 	Label string    `json:"label"`
 	Start time.Time `json:"start"`
 	End   time.Time `json:"end"`
 	Best  Object    `json:"best"`
+	// Snapshot is the preview frame (JPEG) Best was found in. It's only
+	// passed to OnEnd, not published.
+	Snapshot []byte `json:"-"`
 }
 
-// Seen is a label in view now.
+// Seen is an object in view now.
 type Seen struct {
+	ID    string    `json:"id"`
 	Label string    `json:"label"`
 	Score float64   `json:"score"`
 	Since time.Time `json:"since"`
 }
 
-type track struct {
-	streak int
-	first  time.Time // first frame of the current streak
-	active bool
-	start  time.Time
-	last   time.Time
-	best   Object
-}
-
 // Watcher runs object detection on a camera's preview while there's
-// motion, and publishes object.start and object.end per label.
+// motion, follows each object across frames, and publishes object.start
+// and object.end per object.
 type Watcher struct {
 	camera string
 	s      Settings
@@ -73,11 +108,11 @@ type Watcher struct {
 	bus    *events.Bus
 	log    *slog.Logger
 
-	// OnEnd, when set before Run, is called with each finished period
-	// before object.end is published, and for open periods on shutdown.
+	// OnEnd, when set before Run, is called with each object that's gone
+	// before object.end is published, and for objects in view on shutdown.
 	OnEnd func(EndData)
 
-	tracks map[string]*track // only Run's goroutine touches it
+	tracker *tracker // only Run's goroutine touches it
 
 	mu   sync.Mutex
 	seen []Seen
@@ -86,18 +121,18 @@ type Watcher struct {
 func NewWatcher(camera string, s Settings, frames *live.Broadcaster, motion MotionSource, model *Model, bus *events.Bus, log *slog.Logger) *Watcher {
 	return &Watcher{
 		camera: camera, s: s, frames: frames, motion: motion, model: model, bus: bus,
-		log: log.With("camera", camera), tracks: map[string]*track{},
+		log: log.With("camera", camera), tracker: newTracker(s.OffDelay),
 	}
 }
 
-// Seen returns the labels in view now, best score first.
+// Seen returns the objects in view now, best score first.
 func (w *Watcher) Seen() []Seen {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return slices.Clone(w.seen)
 }
 
-// Run checks frames until ctx ends, then ends the open periods.
+// Run checks frames until ctx ends, then ends the objects still in view.
 func (w *Watcher) Run(ctx context.Context) {
 	tick := time.NewTicker(time.Second / time.Duration(w.s.FPS))
 	defer tick.Stop()
@@ -110,7 +145,7 @@ func (w *Watcher) Run(ctx context.Context) {
 		case now := <-tick.C:
 			moving, _ := w.motion.Active()
 			frame, at := w.frames.Latest()
-			if (!moving && !w.anyActive()) || frame == nil || !at.After(frameAt) {
+			if (!moving && !w.tracker.active()) || frame == nil || !at.After(frameAt) {
 				w.expire(now)
 				continue
 			}
@@ -119,100 +154,65 @@ func (w *Watcher) Run(ctx context.Context) {
 			if err != nil {
 				continue
 			}
-			objs, err := w.model.Detect(img, w.s.MinScore)
+			objs, err := w.model.Detect(img, w.s.lowestScore())
 			if err != nil {
 				w.log.Error("object detection failed", "err", err)
 				continue
 			}
-			w.observe(at, objs)
+			w.observe(at, frame, objs)
 		}
 	}
 }
 
-func (w *Watcher) anyActive() bool {
-	for _, t := range w.tracks {
-		if t.active {
-			return true
-		}
-	}
-	return false
-}
-
-// observe updates each label's track with one frame's detections.
-func (w *Watcher) observe(at time.Time, objs []Object) {
-	best := map[string]Object{}
+// observe updates the tracked objects with one frame's detections.
+func (w *Watcher) observe(at time.Time, frame []byte, objs []Object) {
+	var kept []Object
 	for _, o := range objs {
-		if !slices.Contains(w.s.Objects, o.Label) {
-			continue
-		}
-		if b, ok := best[o.Label]; !ok || o.Score > b.Score {
-			best[o.Label] = o
+		if w.s.keep(o) {
+			kept = append(kept, o)
 		}
 	}
-	for label, t := range w.tracks {
-		if _, ok := best[label]; !ok {
-			t.streak = 0
-		}
+	confirmed, gone := w.tracker.update(at, frame, kept)
+	for _, t := range confirmed {
+		w.log.Info("object seen", "label", t.label, "id", t.id, "score", round2(t.best.Score))
+		w.bus.Publish(events.Event{Type: events.ObjectStart, Camera: w.camera, Time: t.start, Data: StartData{ID: t.id, Object: t.best}})
 	}
-	for label, o := range best {
-		t := w.tracks[label]
-		if t == nil {
-			t = &track{}
-			w.tracks[label] = t
-		}
-		t.streak++
-		if t.streak == 1 {
-			t.first = at
-		}
-		if t.streak < confirmFrames {
-			continue
-		}
-		t.last = at
-		if !t.active {
-			t.active, t.start, t.best = true, t.first, o
-			w.log.Info("object seen", "label", label, "score", round2(o.Score))
-			w.bus.Publish(events.Event{Type: events.ObjectStart, Camera: w.camera, Time: t.start, Data: StartData{Object: o}})
-		} else if o.Score > t.best.Score {
-			t.best = o
-		}
+	for _, t := range gone {
+		w.end(t, at)
 	}
-	w.expire(at)
+	w.publishSeen()
 }
 
-// expire ends the labels not seen for OffDelay.
+// expire ends the objects not seen for OffDelay.
 func (w *Watcher) expire(now time.Time) {
-	for label, t := range w.tracks {
-		if t.active && now.Sub(t.last) >= w.s.OffDelay {
-			w.end(label, t, now)
-		}
+	for _, t := range w.tracker.expire(now) {
+		w.end(t, now)
 	}
 	w.publishSeen()
 }
 
 func (w *Watcher) endAll(now time.Time) {
-	for label, t := range w.tracks {
-		if t.active {
-			w.end(label, t, now)
-		}
+	for _, t := range w.tracker.takeAll() {
+		w.end(t, now)
 	}
 	w.publishSeen()
 }
 
-func (w *Watcher) end(label string, t *track, now time.Time) {
-	t.active, t.streak = false, 0
-	data := EndData{Label: label, Start: t.start, End: t.last, Best: t.best}
-	w.log.Info("object gone", "label", label, "lasted", data.End.Sub(data.Start).Round(time.Second), "best_score", round2(t.best.Score))
+func (w *Watcher) end(t *tracked, now time.Time) {
+	data := EndData{ID: t.id, Label: t.label, Start: t.start, End: t.last, Best: t.best, Snapshot: t.bestFrame}
+	w.log.Info("object gone", "label", t.label, "id", t.id, "lasted", data.End.Sub(data.Start).Round(time.Second), "best_score", round2(t.best.Score))
 	if w.OnEnd != nil {
 		w.OnEnd(data)
 	}
+	data.Snapshot = nil
 	w.bus.Publish(events.Event{Type: events.ObjectEnd, Camera: w.camera, Time: now, Data: data})
 }
 
 func (w *Watcher) publishSeen() {
 	var seen []Seen
-	for label, t := range w.tracks {
-		if t.active {
-			seen = append(seen, Seen{Label: label, Score: t.best.Score, Since: t.start})
+	for _, t := range w.tracker.objs {
+		if t.confirmed {
+			seen = append(seen, Seen{ID: t.id, Label: t.label, Score: t.best.Score, Since: t.start})
 		}
 	}
 	sort.Slice(seen, func(a, b int) bool { return seen[a].Score > seen[b].Score })

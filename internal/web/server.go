@@ -77,6 +77,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/cameras/{name}/recordings/days", s.recordingDays)
 	mux.HandleFunc("GET /api/cameras/{name}/motion", s.listMotion)
 	mux.HandleFunc("GET /api/cameras/{name}/objects", s.listObjects)
+	mux.HandleFunc("GET /api/cameras/{name}/objects/{id}/snapshot.jpg", s.objectSnapshot)
 	mux.HandleFunc("GET /api/storage", s.storage)
 	mux.HandleFunc("GET /api/me", s.me)
 	mux.HandleFunc("GET /api/ws", s.websocket)
@@ -398,3 +399,20 @@ func asset(contentType string, body []byte) http.HandlerFunc {
 // SetLoginEnabled tells the server whether login is on, which the pages use
 // to show or hide account features.
 func (s *Server) SetLoginEnabled(on bool) { s.loginEnabled = on }
+
+// objectSnapshot serves the saved snapshot of a tracked object: the clean
+// preview frame. The box is in the object's box field, for the page to draw.
+func (s *Server) objectSnapshot(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.camera(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	if !record.IsEventID(id) {
+		http.Error(w, "invalid object id", http.StatusBadRequest)
+		return
+	}
+	// Snapshots never change, so the browser may keep them.
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	http.ServeFile(w, r, record.SnapshotPath(c.RecordDir, id))
+}

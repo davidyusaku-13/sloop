@@ -25,8 +25,8 @@ spotting motion cheaply and running AI detection only where it happens.
 |---|---|---|
 | Camera input | 🟡 | Next / Later |
 | Motion detection | ✅ | |
-| Object detection | 🟡 | Next (regions, tracking) |
-| Object tracking, zones, masks | ❌ | Next / Later |
+| Object detection | 🟡 | Next (regions) |
+| Object tracking, zones, masks | 🟡 | Next / Later |
 | Recording | 🟡 | Next |
 | Review (alerts and detections) | ❌ | Next |
 | Snapshots and thumbnails | 🟡 | Next |
@@ -90,7 +90,8 @@ Frigate: [frigate/object_detection](FUNCTIONS.md#frigateobject_detection) (24),
 | CPU detector | ✅ (TFLite) | ✅ (YOLOX-Nano through ONNX Runtime, loaded without cgo) | |
 | GPU and accelerator detectors | ✅ (14 plugins: OpenVINO, TensorRT, Coral, ONNX, ROCm, Hailo, RKNN, more) | ❌ | Later (ONNX Runtime with DirectML and CUDA covers most) |
 | Pick models and label maps | ✅ | ❌ | Next |
-| Object filters (min and max size, score) | ✅ | 🟡 (`detect.min_score`, labels in `detect.objects`) | Next (sizes) |
+| Object filters (min and max size, score) | ✅ | ✅ (`detect.filters.<label>`: `min_score`, `min_area`, `max_area` as shares of the frame) | |
+| False-positive check on the median score (`threshold`) | ✅ | ❌ (an object must be seen in 2 frames in a row instead) | Later |
 | Detect stationary objects | ✅ | ❌ | Later |
 
 ## Object tracking, zones, masks
@@ -99,7 +100,7 @@ Frigate: [frigate/track](FUNCTIONS.md#frigatetrack) (63)
 
 | Feature | Frigate | Sloop | Plan |
 |---|---|---|---|
-| Follow an object across frames (Norfair tracker) | ✅ | ❌ | Next |
+| Follow an object across frames | ✅ (Norfair by default, or centroid) | ✅ (port of the centroid tracker; every detection is used, and centers more than 0.3 of the frame apart never match) | Norfair later, if needed |
 | Zones (only alert when an object enters an area) | ✅ | ❌ | Next |
 | Object masks | ✅ | ❌ | Later |
 | Loitering time and speed estimation | ✅ | ❌ | Later |
@@ -134,7 +135,7 @@ Frigate: [frigate/review](FUNCTIONS.md#frigatereview) (23),
 | Feature | Frigate | Sloop | Plan |
 |---|---|---|---|
 | Review items: alerts vs detections | ✅ | ❌ | Next |
-| Tracked objects (events) with start, end, label | ✅ | ❌ | Next |
+| Tracked objects (events) with start, end, label | ✅ | ✅ (`/api/cameras/{name}/objects`, Events list on each camera card, link to the moment in the recording) | |
 | Per-object timeline | ✅ | ❌ | Later |
 | Mark reviewed | ✅ | ❌ | Later |
 
@@ -146,7 +147,7 @@ Frigate: [frigate/output](FUNCTIONS.md#frigateoutput) (55), parts of
 | Feature | Frigate | Sloop | Plan |
 |---|---|---|---|
 | Latest frame per camera | ✅ | ✅ (`/snapshot/{name}`) | |
-| Best snapshot per detected object, with box | ✅ | ❌ | Next |
+| Best snapshot per detected object, with box | ✅ | ✅ (Frigate's `is_better_thumbnail` rule; the clean preview frame is saved and the page draws the box) | |
 | Thumbnails and timeline previews | ✅ | ❌ | Later |
 
 ## Live view
@@ -313,7 +314,8 @@ real or fake.
 2. ~~**Storage safety:** delete the oldest recordings when the disk is nearly
    full, and retain per camera.~~ Done.
 3. **Object detection on CPU:** ONNX model, run only where motion is.
-4. **Tracking and events:** follow objects, and save events with snapshots.
+4. ~~**Tracking and events:** follow objects, and save events with snapshots.~~
+   Done.
 5. **Review UI:** alerts and detections, timeline playback.
 6. ~~**Login**~~ and ~~**TLS**~~ Done. Then **MQTT and notifications**.
 

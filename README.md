@@ -9,8 +9,8 @@ Sloop is a port of [Frigate NVR](https://github.com/blakeblackshear/frigate)
 built to use less memory and run without Docker. A sloop is a small, light
 sailing ship: a lighter frigate.
 
-> **Status:** early. Sloop records cameras and shows a live view. Object
-> detection isn't ported yet.
+> **Status:** early. Sloop records cameras, shows a live view, and detects
+> motion and objects. Review pages and notifications aren't ported yet.
 
 ## Quick start
 
@@ -111,10 +111,26 @@ on a CPU. By default it reports people; list more labels under
 `detect: objects:` per camera (COCO names like `car`, `dog`, `cell_phone`).
 The camera card shows what's in view, and recordings are tagged with it.
 
+Each object is followed across frames, so two people are two events. The
+**Events** list on the camera card shows each one with its best snapshot,
+how long it stayed, and a link to the moment it appeared in the recording.
+Snapshots are kept in a `snapshots` folder next to the camera's recordings
+and deleted with them. To ignore small or huge boxes, or use another score
+for one label, add filters (areas are shares of the frame, so 0.01 is 1%):
+
+```yaml
+    detect:
+      objects: [person, car]
+      filters:
+        person: {min_area: 0.01}
+        car: {min_score: 0.7, max_area: 0.5}
+```
+
 Release packages include ONNX Runtime. In a source checkout, `start.ps1`
 offers to download it (184 MB, once), or run `sloop fetch`. The model (4 MB)
 downloads on first use. Without them Sloop runs as before, without object
-detection. The API lists object periods at `/api/cameras/{name}/objects`.
+detection. The API lists tracked objects at `/api/cameras/{name}/objects`, and their
+snapshots at `/api/cameras/{name}/objects/{id}/snapshot.jpg`.
 
 ## Storage
 

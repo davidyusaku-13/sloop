@@ -60,6 +60,10 @@ cameras:
       min_score: 0.6
       # Seconds after an object was last seen before it counts as gone.
       off_delay: 10
+      # Per-label limits, like Frigate's objects.filters. Areas are shares of
+      # the frame (0.01 is 1%).
+      # filters:
+      #   person: {min_area: 0.01, max_area: 0.8, min_score: 0.6}
     motion:
       # Motion detection on the live preview, ported from Frigate. These are
       # the defaults; most cameras only need threshold or contour_area tuned.

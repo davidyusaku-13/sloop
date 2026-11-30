@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -137,6 +138,17 @@ type Detect struct {
 	// OffDelay is how many seconds after an object was last seen it counts
 	// as gone.
 	OffDelay int `yaml:"off_delay"`
+	// Filters limit detections per label, like Frigate's objects.filters.
+	Filters map[string]ObjectFilter `yaml:"filters"`
+}
+
+// ObjectFilter is one label's filter. Areas are shares of the frame, so
+// 0.01 is 1%: Frigate's float form. Zero means no limit.
+type ObjectFilter struct {
+	// MinScore replaces detect.min_score for the label.
+	MinScore float64 `yaml:"min_score"`
+	MinArea  float64 `yaml:"min_area"`
+	MaxArea  float64 `yaml:"max_area"`
 }
 
 func (d Detect) IsEnabled() bool { return d.Enabled == nil || *d.Enabled }
@@ -461,6 +473,19 @@ func (c *Config) validate() error {
 			for _, label := range d.Objects {
 				if !knownLabels[label] {
 					errs = append(errs, fmt.Errorf("camera %q: detect.objects: unknown label %q (labels look like person, car, dog, cell_phone)", cam.Name, label))
+				}
+			}
+			for _, label := range sortedKeys(d.Filters) {
+				f, at := d.Filters[label], fmt.Sprintf("camera %q: detect.filters.%s", cam.Name, label)
+				switch {
+				case !slices.Contains(d.Objects, label):
+					errs = append(errs, fmt.Errorf("%s: %s isn't in detect.objects, so the filter would never apply", at, label))
+				case f.MinScore < 0 || f.MinScore >= 1:
+					errs = append(errs, fmt.Errorf("%s.min_score must be between 0 and 1", at))
+				case f.MinArea < 0 || f.MinArea >= 1 || f.MaxArea < 0 || f.MaxArea > 1:
+					errs = append(errs, fmt.Errorf("%s: min_area and max_area are shares of the frame, between 0 and 1 (0.01 is 1%%)", at))
+				case f.MaxArea > 0 && f.MinArea >= f.MaxArea:
+					errs = append(errs, fmt.Errorf("%s: min_area must be smaller than max_area", at))
 				}
 			}
 		}

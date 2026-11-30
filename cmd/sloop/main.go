@@ -156,15 +156,30 @@ func run(configPath string, log *slog.Logger) error {
 			watchers[name] = cam.Motion
 			wg.Go(func() { cam.Motion.Run(ctx) })
 			if d := cc.Detect; model != nil && d.IsEnabled() {
+				filters := map[string]detect.Filter{}
+				for label, f := range d.Filters {
+					filters[label] = detect.Filter{MinScore: f.MinScore, MinArea: f.MinArea, MaxArea: f.MaxArea}
+				}
 				cam.Objects = detect.NewWatcher(name, detect.Settings{
 					FPS: d.FPS, Objects: d.Objects, MinScore: d.MinScore,
-					OffDelay: time.Duration(d.OffDelay) * time.Second,
+					OffDelay: time.Duration(d.OffDelay) * time.Second, Filters: filters,
 				}, cam.Live, cam.Motion, model, bus, log)
+				recordDir := cam.RecordDir
 				cam.Objects.OnEnd = func(p detect.EndData) {
+					saved := false
+					if p.Snapshot != nil {
+						if err := record.SaveSnapshot(recordDir, p.ID, p.Snapshot); err != nil {
+							log.Error("saving a snapshot failed", "camera", name, "id", p.ID, "err", err)
+						} else {
+							saved = true
+						}
+					}
+					b := p.Best
 					if err := cat.AddObject(context.Background(), name, catalog.ObjectPeriod{
-						Label: p.Label, Start: p.Start, End: p.End, Score: p.Best.Score,
+						ID: p.ID, Label: p.Label, Start: p.Start, End: p.End, Score: b.Score,
+						Box: &catalog.Box{X: b.X, Y: b.Y, W: b.W, H: b.H}, Snapshot: saved,
 					}); err != nil {
-						log.Error("saving an object period failed", "camera", name, "err", err)
+						log.Error("saving a tracked object failed", "camera", name, "err", err)
 					}
 				}
 				wg.Go(func() { cam.Objects.Run(ctx) })
